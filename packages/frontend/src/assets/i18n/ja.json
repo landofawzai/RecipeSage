@@ -214,5 +214,11 @@
     "pages.recipeDetails.registerOrLoginToSave": "登録/ログインして保存",
     "pages.recipeDetails.share": "シェア",
     "pages.recipeDetails.print": "印刷",
-    "pages.recipeDetails.makeACopy": "コピーを作成"
+    "pages.recipeDetails.makeACopy": "コピーを作成",
+    "pages.editRecipe.scanPDF": "Scan from PDF",
+    "pages.editRecipe.clipMarkdown": "Autofill from formatted text",
+    "pages.editRecipe.clipMarkdown.header": "Autofill recipe from formatted text",
+    "pages.editRecipe.clipMarkdown.message": "Paste a recipe formatted with # headings and ## section headers for Ingredients, Instructions, etc.",
+    "pages.editRecipe.clipMarkdown.placeholder": "# Recipe Title\n## Ingredients\n- 1 cup flour\n...",
+    "pages.editRecipe.clipMarkdown.invalid": "Error: Text too short or not recognized as a recipe"
 }

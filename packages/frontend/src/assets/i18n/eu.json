@@ -779,5 +779,11 @@
     "pages.newLabelItemModal.groupDescription": "Etiketa-kategoriak \"etiketarako kategoriak\" dira eta etiketa desberdin ugari taldetan antolatzeko erabil daitezke. Etiketa-kategori ohikoen adibide batzuk: \"jantordu\" edo \"dieta\". Adibidez, \"gosaria\", \"bazkaria\" eta \"afaria\" etiketak \"jantordu\" izenekoa den etiketa-kategoria baten barruan jar ditzakezu.",
     "pages.newLabelItemModal.labelTitleInputPlaceholder": "Sartu etiketaren izena",
     "pages.newLabelItemModal.labelTitleInputHint": "Jende askok etiketa sinpleekin hasten dira, adibidez \"gosaria\", \"postrea\" edo \"begetarianoa\"",
-    "pages.account.creds.name": "Izena/Ezizen"
+    "pages.account.creds.name": "Izena/Ezizen",
+    "pages.editRecipe.scanPDF": "Scan from PDF",
+    "pages.editRecipe.clipMarkdown": "Autofill from formatted text",
+    "pages.editRecipe.clipMarkdown.header": "Autofill recipe from formatted text",
+    "pages.editRecipe.clipMarkdown.message": "Paste a recipe formatted with # headings and ## section headers for Ingredients, Instructions, etc.",
+    "pages.editRecipe.clipMarkdown.placeholder": "# Recipe Title\n## Ingredients\n- 1 cup flour\n...",
+    "pages.editRecipe.clipMarkdown.invalid": "Error: Text too short or not recognized as a recipe"
 }

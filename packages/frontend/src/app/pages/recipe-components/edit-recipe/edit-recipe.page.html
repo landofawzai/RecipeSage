@@ -58,6 +58,13 @@
             </ion-item>
             <ion-item
               button
+              (click)="isAutoclipPopoverOpen = false; clipFromMarkdown()"
+            >
+              <ion-icon name="code-slash-outline" slot="start"></ion-icon>
+              {{ "pages.editRecipe.clipMarkdown" | translate }}
+            </ion-item>
+            <ion-item
+              button
               (click)="isAutoclipPopoverOpen = false; scanImage()"
             >
               <ion-icon name="camera" slot="start"></ion-icon>

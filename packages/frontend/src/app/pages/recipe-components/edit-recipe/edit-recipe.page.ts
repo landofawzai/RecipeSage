@@ -27,6 +27,7 @@ import { UnsavedChangesService } from "~/services/unsaved-changes.service";
 import { CapabilitiesService } from "~/services/capabilities.service";
 import { ImageService } from "~/services/image.service";
 import { getQueryParam } from "~/utils/queryParams";
+import { parseMarkdownRecipe } from "@recipesage/util/shared";
 
 import { EditRecipePopoverPage } from "../edit-recipe-popover/edit-recipe-popover.page";
 import type {
@@ -878,6 +879,83 @@ export class EditRecipePage {
     this.recipe.notes = response.recipe.notes || "";
 
     loading.dismiss();
+  }
+
+  async clipFromMarkdown() {
+    const header = await this.translate
+      .get("pages.editRecipe.clipMarkdown.header")
+      .toPromise();
+    const message = await this.translate
+      .get("pages.editRecipe.clipMarkdown.message")
+      .toPromise();
+    const placeholder = await this.translate
+      .get("pages.editRecipe.clipMarkdown.placeholder")
+      .toPromise();
+    const cancel = await this.translate.get("generic.cancel").toPromise();
+    const okay = await this.translate.get("generic.okay").toPromise();
+    const error = await this.translate.get("generic.error").toPromise();
+    const invalid = await this.translate
+      .get("pages.editRecipe.clipMarkdown.invalid")
+      .toPromise();
+
+    const clipInputId = "autoclip-prompt-markdown-input";
+    const clipPrompt = await this.alertCtrl.create({
+      header,
+      message,
+      inputs: [
+        {
+          id: clipInputId,
+          name: "text",
+          type: "textarea",
+          placeholder,
+        },
+      ],
+      buttons: [
+        {
+          text: cancel,
+          role: "cancel",
+        },
+        {
+          text: okay,
+          handler: async (data) => {
+            const { text } = data;
+            if (!text || text.length < 10) {
+              (
+                await this.alertCtrl.create({
+                  header: error,
+                  message: invalid,
+                  buttons: [
+                    {
+                      text: okay,
+                    },
+                  ],
+                })
+              ).present();
+              return;
+            }
+            this._clipFromMarkdown(text);
+          },
+        },
+      ],
+    });
+
+    await clipPrompt.present();
+
+    document.getElementById(clipInputId)?.focus();
+  }
+
+  _clipFromMarkdown(text: string) {
+    const parsed = parseMarkdownRecipe(text);
+
+    this.recipe.title = parsed.title || "";
+    this.recipe.description = parsed.description || "";
+    this.recipe.source = parsed.source || "";
+    this.recipe.yield = parsed.yield || "";
+    this.recipe.activeTime = parsed.activeTime || "";
+    this.recipe.totalTime = parsed.totalTime || "";
+    this.recipe.ingredients = parsed.ingredients || "";
+    this.recipe.instructions = parsed.instructions || "";
+    this.recipe.notes = parsed.notes || "";
   }
 
   async clipFromUrl() {

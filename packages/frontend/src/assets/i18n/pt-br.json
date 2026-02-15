@@ -47,5 +47,11 @@
     "pages.welcome.description.features.8.description": "Faça backup das suas receitas em múltiplos formatos para portabilidade de dados",
     "pages.welcome.description.cta": "Por que RecipeSage?",
     "pages.welcome.description.cta.1": "Gratuito (baseado em doações)",
-    "pages.welcome.description.cta.2": "Código aberto"
+    "pages.welcome.description.cta.2": "Código aberto",
+    "pages.editRecipe.scanPDF": "Scan from PDF",
+    "pages.editRecipe.clipMarkdown": "Autofill from formatted text",
+    "pages.editRecipe.clipMarkdown.header": "Autofill recipe from formatted text",
+    "pages.editRecipe.clipMarkdown.message": "Paste a recipe formatted with # headings and ## section headers for Ingredients, Instructions, etc.",
+    "pages.editRecipe.clipMarkdown.placeholder": "# Recipe Title\n## Ingredients\n- 1 cup flour\n...",
+    "pages.editRecipe.clipMarkdown.invalid": "Error: Text too short or not recognized as a recipe"
 }

@@ -30,5 +30,11 @@
     "pages.app.nav.labels": "Hantera etiketter",
     "pages.welcome.description.cta.1": "Gratis (donationsbaserat)",
     "pages.welcome.selfhostSubtitle": "En inofficiell version av RecipeSage.com, en kostnadsfri recepthanterare, måltidsplanerare och inköpslista för webb, iOS och Android",
-    "pages.welcome.description.cta.3": "Lätt att använda"
+    "pages.welcome.description.cta.3": "Lätt att använda",
+    "pages.editRecipe.scanPDF": "Scan from PDF",
+    "pages.editRecipe.clipMarkdown": "Autofill from formatted text",
+    "pages.editRecipe.clipMarkdown.header": "Autofill recipe from formatted text",
+    "pages.editRecipe.clipMarkdown.message": "Paste a recipe formatted with # headings and ## section headers for Ingredients, Instructions, etc.",
+    "pages.editRecipe.clipMarkdown.placeholder": "# Recipe Title\n## Ingredients\n- 1 cup flour\n...",
+    "pages.editRecipe.clipMarkdown.invalid": "Error: Text too short or not recognized as a recipe"
 }
