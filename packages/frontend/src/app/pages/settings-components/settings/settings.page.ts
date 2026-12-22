@@ -45,6 +45,7 @@ import {
 import { SwCommunicationService } from "../../../services/sw-communication.service";
 import { FontSizeModalComponent } from "../../../components/font-size-modal/font-size-modal.component";
 import { TimerSoundModalComponent } from "../../../components/timer-sound-modal/timer-sound-modal.component";
+import { RecipeVersionsModalPage } from "../../recipe-components/recipe-versions-modal/recipe-versions-modal.page";
 import { LogoutService } from "../../../services/logout.service";
 import { EventName, EventService } from "../../../services/event.service";
 import { RecipeCompletionTrackerService } from "../../../services/recipe-completion-tracker.service";
@@ -87,6 +88,7 @@ import {
   languageOutline,
   linkOutline,
   listOutline,
+  timeOutline,
   logOutOutline,
   notificationsOutline,
   peopleOutline,
@@ -198,6 +200,7 @@ export class SettingsPage implements OnDestroy {
       languageOutline,
       linkOutline,
       listOutline,
+      timeOutline,
       logOutOutline,
       notificationsOutline,
       peopleOutline,
@@ -585,6 +588,13 @@ export class SettingsPage implements OnDestroy {
 
   goToJobs() {
     this.navCtrl.navigateForward(RouteMap.JobsPage.getPath());
+  }
+
+  async showDeletedRecipes() {
+    const modal = await this.modalCtrl.create({
+      component: RecipeVersionsModalPage,
+    });
+    modal.present();
   }
 
   goToAccount() {

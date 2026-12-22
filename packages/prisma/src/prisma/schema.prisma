@@ -404,7 +404,6 @@ model Recipe {
   profileItems                ProfileItem[]
   recipeImages                RecipeImage[]
   recipeLabels                RecipeLabel[]
-  recipeVersions              RecipeVersion[]
   recipeLinks                 RecipeLink[]             @relation("RecipeLinks_recipeId")
   linkedByRecipes             RecipeLink[]             @relation("RecipeLinks_linkedRecipeId")
   fromUser                    User?                    @relation("Recipes_fromUserIdToUsers", fields: [fromUserId], references: [id])
@@ -423,10 +422,13 @@ model Recipe {
   @@map("Recipes")
 }
 
-/// The text of a recipe as it was before a change. Rows are written by the database trigger recipes_save_version.
+/// The text of a recipe as it was before a change or before it was deleted. Rows are written by the database
+/// trigger recipes_save_version, and go only when their owner deletes them.
 model RecipeVersion {
   id           String   @id @default(uuid()) @db.Uuid
+  /// The id the recipe has or had: there is no relation, because a version outlives its recipe
   recipeId     String   @db.Uuid
+  userId       String   @db.Uuid
   title        String   @db.VarChar(255)
   description  String   @default("")
   yield        String   @default("")
@@ -441,9 +443,9 @@ model RecipeVersion {
   writtenAt    DateTime @db.Timestamptz(6)
   /// When this text was replaced
   createdAt    DateTime @default(now()) @db.Timestamptz(6)
-  recipe       Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([recipeId, createdAt(sort: Desc)], map: "recipe_versions_recipe_id_created_at")
+  @@index([userId, recipeId, createdAt(sort: Desc)], map: "recipe_versions_user_id_recipe_id_created_at")
   @@map("RecipeVersions")
 }
 
@@ -802,6 +804,7 @@ model User {
   profileItems              ProfileItem[]
   outgoingRecipes           Recipe[]                   @relation("Recipes_fromUserIdToUsers")
   recipes                   Recipe[]                   @relation("Recipes_userIdToUsers")
+  recipeVersions            RecipeVersion[]
   sessions                  Session[]
   passwordResetTokens       PasswordResetToken[]
   shoppingListItems         ShoppingListItem[]

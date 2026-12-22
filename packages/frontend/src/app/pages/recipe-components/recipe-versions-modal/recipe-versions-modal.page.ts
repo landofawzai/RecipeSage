@@ -7,16 +7,19 @@ import {
 import {
   AlertController,
   ModalController,
+  NavController,
   ToastController,
 } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
 import { ServerActionsService } from "../../../services/server-actions.service";
+import { RouteMap } from "../../../services/util.service";
 import type { RouterOutputs } from "../../../services/server-actions/actions-base";
 import {
   IonHeader,
   IonToolbar,
   IonTitle,
+  IonButtons,
   IonContent,
   IonFooter,
   IonButton,
@@ -27,15 +30,23 @@ import {
   IonSpinner,
 } from "@ionic/angular";
 import {
+  arrowBackOutline,
   chevronDownOutline,
   chevronForwardOutline,
   closeOutline,
+  copyOutline,
   refreshOutline,
+  trashOutline,
 } from "ionicons/icons";
 import { addIcons } from "ionicons";
 
 type RecipeVersion = RouterOutputs["recipes"]["getRecipeVersions"][number];
+type DeletedRecipe = RouterOutputs["recipes"]["getDeletedRecipes"][number];
 
+/**
+ * The earlier versions of one recipe. Opened without a recipe, it lists the deleted recipes whose text is
+ * still kept, and shows the versions of the one picked.
+ */
 @Component({
   standalone: true,
   selector: "page-recipe-versions-modal",
@@ -47,6 +58,7 @@ type RecipeVersion = RouterOutputs["recipes"]["getRecipeVersions"][number];
     IonHeader,
     IonToolbar,
     IonTitle,
+    IonButtons,
     IonContent,
     IonFooter,
     IonButton,
@@ -60,32 +72,52 @@ type RecipeVersion = RouterOutputs["recipes"]["getRecipeVersions"][number];
 export class RecipeVersionsModalPage {
   constructor() {
     addIcons({
+      arrowBackOutline,
       chevronDownOutline,
       chevronForwardOutline,
       closeOutline,
+      copyOutline,
       refreshOutline,
+      trashOutline,
     });
   }
 
   private modalCtrl = inject(ModalController);
   private alertCtrl = inject(AlertController);
   private toastCtrl = inject(ToastController);
+  private navCtrl = inject(NavController);
   private translate = inject(TranslateService);
   private serverActionsService = inject(ServerActionsService);
 
-  @Input({
-    required: true,
-  })
-  recipeId!: string;
+  /** Leave out to list deleted recipes */
+  @Input()
+  recipeId?: string;
 
+  deletedRecipes: DeletedRecipe[] | undefined;
+  /** The recipe whose versions are on screen */
+  viewingRecipeId: string | undefined;
   versions: RecipeVersion[] | undefined;
   openVersionId: string | undefined;
-  restoring = false;
+  busy = false;
 
-  async ionViewWillEnter() {
+  ionViewWillEnter() {
+    if (this.recipeId) this.loadVersions(this.recipeId);
+    else this.loadDeletedRecipes();
+  }
+
+  async loadDeletedRecipes() {
+    this.viewingRecipeId = undefined;
+    this.versions = undefined;
+    this.deletedRecipes =
+      (await this.serverActionsService.recipes.getDeletedRecipes()) || [];
+  }
+
+  async loadVersions(recipeId: string) {
+    this.viewingRecipeId = recipeId;
+    this.versions = undefined;
     this.versions =
       (await this.serverActionsService.recipes.getRecipeVersions({
-        recipeId: this.recipeId,
+        recipeId,
       })) || [];
   }
 
@@ -98,13 +130,13 @@ export class RecipeVersionsModalPage {
       this.openVersionId === version.id ? undefined : version.id;
   }
 
-  async restore(version: RecipeVersion) {
+  private async confirm(name: "restore" | "delete") {
     const alert = await this.alertCtrl.create({
       header: this.translate.instant(
-        "pages.recipeVersionsModal.restoreConfirm.header",
+        `pages.recipeVersionsModal.${name}Confirm.header`,
       ),
       message: this.translate.instant(
-        "pages.recipeVersionsModal.restoreConfirm.message",
+        `pages.recipeVersionsModal.${name}Confirm.message`,
       ),
       buttons: [
         {
@@ -112,19 +144,26 @@ export class RecipeVersionsModalPage {
           role: "cancel",
         },
         {
-          text: this.translate.instant("pages.recipeVersionsModal.restore"),
+          text: this.translate.instant(`pages.recipeVersionsModal.${name}`),
           role: "confirm",
         },
       ],
     });
     await alert.present();
     const { role } = await alert.onDidDismiss();
-    if (role !== "confirm") return;
+    return role === "confirm";
+  }
 
-    this.restoring = true;
-    // Saving it as a normal edit keeps the text it replaces as a version too
-    const response = await this.serverActionsService.recipes.updateRecipe({
-      id: this.recipeId,
+  private async toast(key: string) {
+    const toast = await this.toastCtrl.create({
+      message: this.translate.instant(key),
+      duration: 2000,
+    });
+    toast.present();
+  }
+
+  private text(version: RecipeVersion) {
+    return {
       title: version.title,
       description: version.description,
       yield: version.yield,
@@ -135,16 +174,57 @@ export class RecipeVersionsModalPage {
       notes: version.notes,
       ingredients: version.ingredients,
       instructions: version.instructions,
+    };
+  }
+
+  async restore(version: RecipeVersion) {
+    if (!this.recipeId || !(await this.confirm("restore"))) return;
+
+    this.busy = true;
+    // Saving it as a normal edit keeps the text it replaces as a version too
+    const response = await this.serverActionsService.recipes.updateRecipe({
+      id: this.recipeId,
+      ...this.text(version),
     });
-    this.restoring = false;
+    this.busy = false;
     if (!response) return;
 
-    const toast = await this.toastCtrl.create({
-      message: this.translate.instant("pages.recipeVersionsModal.restored"),
-      duration: 2000,
-    });
-    toast.present();
+    this.toast("pages.recipeVersionsModal.restored");
     this.modalCtrl.dismiss();
+  }
+
+  async saveAsNew(version: RecipeVersion) {
+    this.busy = true;
+    const response = await this.serverActionsService.recipes.createRecipe({
+      ...this.text(version),
+      rating: null,
+      folder: "main",
+      labelIds: [],
+      imageIds: [],
+    });
+    this.busy = false;
+    if (!response) return;
+
+    this.toast("pages.recipeVersionsModal.savedAsNew");
+    await this.modalCtrl.dismiss();
+    this.navCtrl.navigateForward(RouteMap.RecipePage.getPath(response.id));
+  }
+
+  async deleteVersion(version: RecipeVersion) {
+    if (!this.viewingRecipeId || !(await this.confirm("delete"))) return;
+
+    this.busy = true;
+    const response =
+      await this.serverActionsService.recipes.deleteRecipeVersion({
+        id: version.id,
+      });
+    this.busy = false;
+    if (!response) return;
+
+    this.toast("pages.recipeVersionsModal.deletedVersion");
+    await this.loadVersions(this.viewingRecipeId);
+    // A deleted recipe with no versions left has nothing more to show
+    if (!this.recipeId && !this.versions?.length) this.loadDeletedRecipes();
   }
 
   close() {

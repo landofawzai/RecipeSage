@@ -1,103 +1,179 @@
 <ion-header>
   <ion-toolbar>
-    <ion-title> {{ "pages.recipeVersionsModal.title" | translate }} </ion-title>
+    @if (!recipeId && viewingRecipeId) {
+      <ion-buttons slot="start">
+        <ion-button
+          (click)="loadDeletedRecipes()"
+          [attr.aria-label]="'generic.back' | translate"
+        >
+          <ion-icon name="arrow-back-outline" slot="icon-only"></ion-icon>
+        </ion-button>
+      </ion-buttons>
+    }
+    <ion-title>
+      {{
+        (recipeId
+          ? "pages.recipeVersionsModal.title"
+          : "pages.recipeVersionsModal.deleted.title"
+        ) | translate
+      }}
+    </ion-title>
   </ion-toolbar>
 </ion-header>
 
 <ion-content class="ion-padding">
-  <p class="ion-no-margin">
-    {{ "pages.recipeVersionsModal.description" | translate }}
-  </p>
+  @if (!viewingRecipeId) {
+    <p class="ion-no-margin">
+      {{ "pages.recipeVersionsModal.deleted.description" | translate }}
+    </p>
 
-  @if (!versions) {
-    <div class="ion-text-center ion-padding">
-      <ion-spinner name="crescent"></ion-spinner>
-    </div>
-  } @else if (!versions.length) {
-    <p>{{ "pages.recipeVersionsModal.empty" | translate }}</p>
-  } @else {
-    <ion-list>
-      @for (version of versions; track version.id) {
-        <ion-item
-          button
-          [detail]="false"
-          (click)="toggle(version)"
-          [attr.aria-expanded]="openVersionId === version.id"
-        >
-          <ion-icon
-            slot="start"
-            [name]="
-              openVersionId === version.id
-                ? 'chevron-down-outline'
-                : 'chevron-forward-outline'
-            "
-          ></ion-icon>
-          <ion-label class="ion-text-wrap">
-            <h2>{{ version.title }}</h2>
-            <p>
-              {{
-                "pages.recipeVersionsModal.replacedOn"
-                  | translate: { date: formatDate(version.createdAt) }
-              }}
-            </p>
-          </ion-label>
-        </ion-item>
-        @if (openVersionId === version.id) {
-          <div class="version ion-padding">
-            @if (version.description) {
-              <p>{{ version.description }}</p>
-            }
-            @if (version.yield) {
+    @if (!deletedRecipes) {
+      <div class="ion-text-center ion-padding">
+        <ion-spinner name="crescent"></ion-spinner>
+      </div>
+    } @else if (!deletedRecipes.length) {
+      <p>{{ "pages.recipeVersionsModal.deleted.empty" | translate }}</p>
+    } @else {
+      <ion-list>
+        @for (deleted of deletedRecipes; track deleted.recipeId) {
+          <ion-item button (click)="loadVersions(deleted.recipeId)">
+            <ion-label class="ion-text-wrap">
+              <h2>{{ deleted.title }}</h2>
               <p>
-                {{ "pages.recipeDetails.yield" | translate }}:
-                {{ version.yield }}
+                {{
+                  "pages.recipeVersionsModal.deleted.deletedOn"
+                    | translate
+                      : {
+                          date: formatDate(deleted.deletedAt),
+                          count: deleted.versionCount,
+                        }
+                }}
               </p>
-            }
-            @if (version.activeTime) {
-              <p>
-                {{ "pages.recipeDetails.activeTime" | translate }}:
-                {{ version.activeTime }}
-              </p>
-            }
-            @if (version.totalTime) {
-              <p>
-                {{ "pages.recipeDetails.totalTime" | translate }}:
-                {{ version.totalTime }}
-              </p>
-            }
-            @if (version.source || version.url) {
-              <p>
-                {{ "pages.recipeDetails.source" | translate }}:
-                {{ version.source }} {{ version.url }}
-              </p>
-            }
-            @if (version.ingredients) {
-              <h3>{{ "pages.recipeDetails.ingredients" | translate }}</h3>
-              <p>{{ version.ingredients }}</p>
-            }
-            @if (version.instructions) {
-              <h3>{{ "pages.recipeDetails.instructions" | translate }}</h3>
-              <p>{{ version.instructions }}</p>
-            }
-            @if (version.notes) {
-              <h3>{{ "pages.recipeDetails.notes" | translate }}</h3>
-              <p>{{ version.notes }}</p>
-            }
-            <ion-button
-              expand="block"
-              fill="outline"
-              [disabled]="restoring"
-              (click)="restore(version)"
-            >
-              <ion-icon name="refresh-outline" slot="start"></ion-icon>
-              <ion-label>
-                {{ "pages.recipeVersionsModal.restore" | translate }}
-              </ion-label>
-            </ion-button>
-          </div>
+            </ion-label>
+          </ion-item>
         }
-      }
-    </ion-list>
+      </ion-list>
+    }
+  } @else {
+    <p class="ion-no-margin">
+      {{ "pages.recipeVersionsModal.description" | translate }}
+    </p>
+
+    @if (!versions) {
+      <div class="ion-text-center ion-padding">
+        <ion-spinner name="crescent"></ion-spinner>
+      </div>
+    } @else if (!versions.length) {
+      <p>{{ "pages.recipeVersionsModal.empty" | translate }}</p>
+    } @else {
+      <ion-list>
+        @for (version of versions; track version.id) {
+          <ion-item
+            button
+            [detail]="false"
+            (click)="toggle(version)"
+            [attr.aria-expanded]="openVersionId === version.id"
+          >
+            <ion-icon
+              slot="start"
+              [name]="
+                openVersionId === version.id
+                  ? 'chevron-down-outline'
+                  : 'chevron-forward-outline'
+              "
+            ></ion-icon>
+            <ion-label class="ion-text-wrap">
+              <h2>{{ version.title }}</h2>
+              <p>
+                {{
+                  "pages.recipeVersionsModal.replacedOn"
+                    | translate: { date: formatDate(version.createdAt) }
+                }}
+              </p>
+            </ion-label>
+          </ion-item>
+          @if (openVersionId === version.id) {
+            <div class="version ion-padding">
+              @if (version.description) {
+                <p>{{ version.description }}</p>
+              }
+              @if (version.yield) {
+                <p>
+                  {{ "pages.recipeDetails.yield" | translate }}:
+                  {{ version.yield }}
+                </p>
+              }
+              @if (version.activeTime) {
+                <p>
+                  {{ "pages.recipeDetails.activeTime" | translate }}:
+                  {{ version.activeTime }}
+                </p>
+              }
+              @if (version.totalTime) {
+                <p>
+                  {{ "pages.recipeDetails.totalTime" | translate }}:
+                  {{ version.totalTime }}
+                </p>
+              }
+              @if (version.source || version.url) {
+                <p>
+                  {{ "pages.recipeDetails.source" | translate }}:
+                  {{ version.source }} {{ version.url }}
+                </p>
+              }
+              @if (version.ingredients) {
+                <h3>{{ "pages.recipeDetails.ingredients" | translate }}</h3>
+                <p>{{ version.ingredients }}</p>
+              }
+              @if (version.instructions) {
+                <h3>{{ "pages.recipeDetails.instructions" | translate }}</h3>
+                <p>{{ version.instructions }}</p>
+              }
+              @if (version.notes) {
+                <h3>{{ "pages.recipeDetails.notes" | translate }}</h3>
+                <p>{{ version.notes }}</p>
+              }
+              @if (recipeId) {
+                <ion-button
+                  expand="block"
+                  fill="outline"
+                  [disabled]="busy"
+                  (click)="restore(version)"
+                >
+                  <ion-icon name="refresh-outline" slot="start"></ion-icon>
+                  <ion-label>
+                    {{ "pages.recipeVersionsModal.restore" | translate }}
+                  </ion-label>
+                </ion-button>
+              }
+              <ion-button
+                expand="block"
+                fill="outline"
+                [disabled]="busy"
+                (click)="saveAsNew(version)"
+              >
+                <ion-icon name="copy-outline" slot="start"></ion-icon>
+                <ion-label>
+                  {{ "pages.recipeVersionsModal.saveAsNew" | translate }}
+                </ion-label>
+              </ion-button>
+              <ion-button
+                expand="block"
+                fill="clear"
+                color="danger"
+                [disabled]="busy"
+                (click)="deleteVersion(version)"
+              >
+                <ion-icon name="trash-outline" slot="start"></ion-icon>
+                <ion-label>
+                  {{ "pages.recipeVersionsModal.delete" | translate }}
+                </ion-label>
+              </ion-button>
+            </div>
+          }
+        }
+      </ion-list>
+    }
   }
 </ion-content>
 

@@ -107,6 +107,27 @@ export class RecipesActionsService extends ActionsBase {
     );
   }
 
+  getDeletedRecipes(
+    errorHandlers?: ErrorHandlers,
+  ): Promise<RouterOutputs["recipes"]["getDeletedRecipes"] | undefined> {
+    return this.executeQuery(
+      () => this.trpc.recipes.getDeletedRecipes.query(),
+      async () => undefined,
+      errorHandlers,
+    );
+  }
+
+  deleteRecipeVersion(
+    input: RouterInputs["recipes"]["deleteRecipeVersion"],
+    errorHandlers?: ErrorHandlers,
+  ): Promise<RouterOutputs["recipes"]["deleteRecipeVersion"] | undefined> {
+    return this.executeMutation(
+      () => this.trpc.recipes.deleteRecipeVersion.mutate(input),
+      () => {},
+      errorHandlers,
+    );
+  }
+
   getRecipeAsSignal(
     input: RouterInputs["recipes"]["getRecipe"],
     errorHandlers?: ErrorHandlers,

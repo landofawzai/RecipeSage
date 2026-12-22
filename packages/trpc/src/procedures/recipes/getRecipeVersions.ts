@@ -1,10 +1,6 @@
 import { prisma } from "@recipesage/prisma";
 import { authenticatedProcedure } from "../../trpc";
 import { z } from "zod";
-import { TRPCError } from "@trpc/server";
-
-// shortcut: versions are kept forever and the newest 100 are returned, add paging or pruning if a recipe ever gets near that
-const MAX_VERSIONS = 100;
 
 export const getRecipeVersions = authenticatedProcedure
   .meta({
@@ -13,7 +9,7 @@ export const getRecipeVersions = authenticatedProcedure
       path: "/recipes/getRecipeVersions",
       tags: ["recipes"],
       summary:
-        "Fetch the earlier versions of one of your recipes, newest first",
+        "Fetch the earlier versions of one of your recipes, newest first. Also works for a recipe you have deleted",
       protect: true,
     },
   })
@@ -42,33 +38,18 @@ export const getRecipeVersions = authenticatedProcedure
     ),
   )
   .query(async ({ ctx, input }) => {
-    const recipe = await prisma.recipe.findFirst({
-      where: {
-        id: input.recipeId,
-        userId: ctx.session.userId,
-      },
-      select: {
-        id: true,
-      },
-    });
-
-    if (!recipe) {
-      throw new TRPCError({
-        message: "Recipe not found",
-        code: "NOT_FOUND",
-      });
-    }
-
+    // shortcut: every version is returned, add paging if a recipe ever collects thousands
     return prisma.recipeVersion.findMany({
       where: {
-        recipeId: recipe.id,
+        recipeId: input.recipeId,
+        userId: ctx.session.userId,
       },
       omit: {
         recipeId: true,
+        userId: true,
       },
       orderBy: {
         createdAt: "desc",
       },
-      take: MAX_VERSIONS,
     });
   });
