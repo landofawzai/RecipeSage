@@ -404,6 +404,7 @@ model Recipe {
   profileItems                ProfileItem[]
   recipeImages                RecipeImage[]
   recipeLabels                RecipeLabel[]
+  recipeVersions              RecipeVersion[]
   recipeLinks                 RecipeLink[]             @relation("RecipeLinks_recipeId")
   linkedByRecipes             RecipeLink[]             @relation("RecipeLinks_linkedRecipeId")
   fromUser                    User?                    @relation("Recipes_fromUserIdToUsers", fields: [fromUserId], references: [id])
@@ -420,6 +421,30 @@ model Recipe {
   @@index([userId, folder, title], map: "recipes_user_folder_title")
   @@index([userId(ops: raw("uuid_ops")), tsv], type: Gin, map: "recipes_user_tsv_idx")
   @@map("Recipes")
+}
+
+/// The text of a recipe as it was before a change. Rows are written by the database trigger recipes_save_version.
+model RecipeVersion {
+  id           String   @id @default(uuid()) @db.Uuid
+  recipeId     String   @db.Uuid
+  title        String   @db.VarChar(255)
+  description  String   @default("")
+  yield        String   @default("")
+  activeTime   String   @default("")
+  totalTime    String   @default("")
+  source       String   @default("")
+  url          String   @default("")
+  notes        String   @default("")
+  ingredients  String   @default("")
+  instructions String   @default("")
+  /// When this text was written
+  writtenAt    DateTime @db.Timestamptz(6)
+  /// When this text was replaced
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  recipe       Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@index([recipeId, createdAt(sort: Desc)], map: "recipe_versions_recipe_id_created_at")
+  @@map("RecipeVersions")
 }
 
 model DiscoverRecipe {

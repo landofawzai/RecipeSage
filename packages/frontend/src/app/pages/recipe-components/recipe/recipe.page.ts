@@ -44,6 +44,7 @@ import { StartTimerComponent } from "../../../modals/start-timer/start-timer.com
 import { AddRecipeToShoppingListModalPage } from "../add-recipe-to-shopping-list-modal/add-recipe-to-shopping-list-modal.page";
 import { AddRecipeToMealPlanModalPage } from "../add-recipe-to-meal-plan-modal/add-recipe-to-meal-plan-modal.page";
 import { PrintRecipeModalPage } from "../print-recipe-modal/print-recipe-modal.page";
+import { RecipeVersionsModalPage } from "../recipe-versions-modal/recipe-versions-modal.page";
 import {
   RecipeDetailsPopoverPage,
   type RecipeDetailsPopoverActionTypes,
@@ -449,6 +450,8 @@ export class RecipePage implements OnDestroy {
         return this.shareRecipe();
       case "print":
         return this.printRecipe();
+      case "versions":
+        return this.showVersions();
       case "unpin":
         return this.unpinRecipe();
       case "pin":
@@ -779,6 +782,18 @@ export class RecipePage implements OnDestroy {
     });
 
     printRecipeModal.present();
+  }
+
+  async showVersions() {
+    if (!this.recipe) return;
+
+    const versionsModal = await this.modalCtrl.create({
+      component: RecipeVersionsModalPage,
+      componentProps: {
+        recipeId: this.recipe.id,
+      },
+    });
+    versionsModal.present();
   }
 
   async shareRecipe() {

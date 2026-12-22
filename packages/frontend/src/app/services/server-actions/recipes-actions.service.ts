@@ -95,6 +95,18 @@ export class RecipesActionsService extends ActionsBase {
     );
   }
 
+  /** Earlier versions are kept on the server only, so there is nothing to show while offline */
+  getRecipeVersions(
+    input: RouterInputs["recipes"]["getRecipeVersions"],
+    errorHandlers?: ErrorHandlers,
+  ): Promise<RouterOutputs["recipes"]["getRecipeVersions"] | undefined> {
+    return this.executeQuery(
+      () => this.trpc.recipes.getRecipeVersions.query(input),
+      async () => undefined,
+      errorHandlers,
+    );
+  }
+
   getRecipeAsSignal(
     input: RouterInputs["recipes"]["getRecipe"],
     errorHandlers?: ErrorHandlers,

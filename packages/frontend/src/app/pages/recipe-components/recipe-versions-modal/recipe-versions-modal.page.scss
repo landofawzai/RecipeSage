@@ -1,0 +1,12 @@
+.version {
+  p {
+    // Recipe text keeps its own line breaks
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  h3 {
+    font-size: 1rem;
+    font-weight: bold;
+  }
+}

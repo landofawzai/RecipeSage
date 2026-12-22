@@ -7,6 +7,7 @@ import { deleteRecipesByIds } from "./deleteRecipesByIds";
 import { deleteRecipesByLabelIds } from "./deleteRecipesByLabelIds";
 import { getSyncRecipesManifestV1 } from "./getSyncRecipesManifestV1";
 import { getRecipe } from "./getRecipe";
+import { getRecipeVersions } from "./getRecipeVersions";
 import { getRecipeCount } from "./getRecipeCount";
 import { getRecipes } from "./getRecipes";
 import { getRecipesByIds } from "./getRecipesByIds";
@@ -22,6 +23,7 @@ export const recipesRouter = router({
   createRecipe,
   createExampleRecipes,
   getRecipe,
+  getRecipeVersions,
   getRecipeCount,
   updateRecipe,
   deleteRecipe,

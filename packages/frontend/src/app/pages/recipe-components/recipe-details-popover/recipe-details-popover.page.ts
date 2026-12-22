@@ -45,6 +45,7 @@ import {
   printOutline,
   restaurantOutline,
   shareOutline,
+  timeOutline,
   timerOutline,
   trashOutline,
 } from "ionicons/icons";
@@ -59,6 +60,7 @@ export type RecipeDetailsPopoverActionTypes =
   | "addToMealPlan"
   | "share"
   | "print"
+  | "versions"
   | "pin"
   | "unpin"
   | "edit"
@@ -136,6 +138,7 @@ export class RecipeDetailsPopoverPage {
       printOutline,
       restaurantOutline,
       shareOutline,
+      timeOutline,
       timerOutline,
       trashOutline,
     });
