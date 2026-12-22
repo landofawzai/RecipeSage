@@ -105,6 +105,15 @@ describe("parseMarkdownRecipe", () => {
       expect(result.ingredients).toBe("flour\nsugar");
     });
 
+    it("keeps plain asterisks that are not emphasis", () => {
+      const result = parseMarkdownRecipe(
+        "# T\n\n## Ingredients\n- 5*3 cm*2 pan\n- 1 * 2 cups * flour\n- *optional* 1 tsp salt\n\n## Instructions\n1. Mix.",
+      );
+      expect(result?.ingredients).toBe(
+        "5*3 cm*2 pan\n1 * 2 cups * flour\noptional 1 tsp salt",
+      );
+    });
+
     it("strips asterisk list markers", () => {
       const result = parseMarkdownRecipe(
         "# R\n## Ingredients\n* flour\n* sugar",

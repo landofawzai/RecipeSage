@@ -32,6 +32,12 @@ export const getRecipeVersions = authenticatedProcedure
         notes: z.string(),
         ingredients: z.string(),
         instructions: z.string(),
+        rating: z.number().nullable(),
+        lastMadeAt: z.date().nullable(),
+        nutrition: z.record(
+          z.string(),
+          z.union([z.string(), z.number()]).nullable(),
+        ),
         writtenAt: z.date(),
         createdAt: z.date(),
       }),
@@ -39,7 +45,7 @@ export const getRecipeVersions = authenticatedProcedure
   )
   .query(async ({ ctx, input }) => {
     // shortcut: every version is returned, add paging if a recipe ever collects thousands
-    return prisma.recipeVersion.findMany({
+    const versions = await prisma.recipeVersion.findMany({
       where: {
         recipeId: input.recipeId,
         userId: ctx.session.userId,
@@ -52,4 +58,10 @@ export const getRecipeVersions = authenticatedProcedure
         createdAt: "desc",
       },
     });
+
+    // The trigger always writes an object of nutrition fields; the output schema checks it
+    return versions.map((version) => ({
+      ...version,
+      nutrition: version.nutrition as Record<string, string | number | null>,
+    }));
   });

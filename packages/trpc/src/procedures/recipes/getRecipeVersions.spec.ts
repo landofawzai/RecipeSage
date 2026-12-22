@@ -60,6 +60,68 @@ describe("getRecipeVersions", () => {
       expect(versions).toEqual([]);
     });
 
+    test("keeps a version when only the nutrition changes", async ({
+      trpc,
+      user,
+    }) => {
+      const recipe = await prisma.recipe.create({
+        data: {
+          ...recipeFactory(user.id),
+          nutritionCalories: 200,
+          nutritionOtherDetails: "old details",
+        },
+      });
+
+      await trpc.recipes.updateRecipe({
+        id: recipe.id,
+        nutritionCalories: 150,
+      });
+
+      const versions = await trpc.recipes.getRecipeVersions({
+        recipeId: recipe.id,
+      });
+      expect(versions).toHaveLength(1);
+      expect(versions[0].nutrition).toMatchObject({
+        nutritionCalories: 200,
+        nutritionOtherDetails: "old details",
+        nutritionProtein: null,
+      });
+    });
+
+    test("keeps the rating and nutrition of a deleted recipe", async ({
+      trpc,
+      user,
+    }) => {
+      const recipe = await prisma.recipe.create({
+        data: {
+          ...recipeFactory(user.id),
+          rating: 4,
+          nutritionProtein: 12.5,
+        },
+      });
+      await trpc.recipes.deleteRecipe({ id: recipe.id });
+
+      const [version] = await trpc.recipes.getRecipeVersions({
+        recipeId: recipe.id,
+      });
+      expect(version.rating).toEqual(4);
+      expect(version.nutrition.nutritionProtein).toEqual(12.5);
+    });
+
+    test("lists a deleted recipe only for its owner", async ({
+      trpc,
+      user2,
+    }) => {
+      const recipe = await prisma.recipe.create({
+        data: {
+          ...recipeFactory(user2.id),
+        },
+      });
+      await prisma.recipe.delete({ where: { id: recipe.id } });
+
+      expect(await trpc.recipes.getDeletedRecipes()).toEqual([]);
+    });
+
     test("keeps every version, and the last text, when the recipe is deleted", async ({
       trpc,
       user,

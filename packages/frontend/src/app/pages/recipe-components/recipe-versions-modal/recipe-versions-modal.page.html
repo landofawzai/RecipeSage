@@ -31,6 +31,8 @@
       <div class="ion-text-center ion-padding">
         <ion-spinner name="crescent"></ion-spinner>
       </div>
+    } @else if (loadFailed) {
+      <p>{{ "pages.recipeVersionsModal.loadFailed" | translate }}</p>
     } @else if (!deletedRecipes.length) {
       <p>{{ "pages.recipeVersionsModal.deleted.empty" | translate }}</p>
     } @else {
@@ -41,10 +43,10 @@
               <h2>{{ deleted.title }}</h2>
               <p>
                 {{
-                  "pages.recipeVersionsModal.deleted.deletedOn"
+                  "pages.recipeVersionsModal.deleted.lastUsed"
                     | translate
                       : {
-                          date: formatDate(deleted.deletedAt),
+                          date: formatDate(deleted.lastUsedAt),
                           count: deleted.versionCount,
                         }
                 }}
@@ -63,6 +65,8 @@
       <div class="ion-text-center ion-padding">
         <ion-spinner name="crescent"></ion-spinner>
       </div>
+    } @else if (loadFailed) {
+      <p>{{ "pages.recipeVersionsModal.loadFailed" | translate }}</p>
     } @else if (!versions.length) {
       <p>{{ "pages.recipeVersionsModal.empty" | translate }}</p>
     } @else {
@@ -132,6 +136,21 @@
               @if (version.notes) {
                 <h3>{{ "pages.recipeDetails.notes" | translate }}</h3>
                 <p>{{ version.notes }}</p>
+              }
+              @if (nutritionEntries(version).length) {
+                <h3>{{ "pages.recipeDetails.nutrition" | translate }}</h3>
+                <p>
+                  @for (entry of nutritionEntries(version); track entry[0]) {
+                    {{ "pages.recipeDetails." + entry[0] | translate }}:
+                    {{ entry[1] }}<br />
+                  }
+                </p>
+              }
+              @if (version.rating) {
+                <p>
+                  {{ "pages.recipeDetails.rating" | translate }}:
+                  {{ version.rating }}
+                </p>
               }
               @if (recipeId) {
                 <ion-button

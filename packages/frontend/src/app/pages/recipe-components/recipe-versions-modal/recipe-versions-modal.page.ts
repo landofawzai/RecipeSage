@@ -98,6 +98,8 @@ export class RecipeVersionsModalPage {
   viewingRecipeId: string | undefined;
   versions: RecipeVersion[] | undefined;
   openVersionId: string | undefined;
+  /** The last load got no answer (offline, or the server could not be reached) */
+  loadFailed = false;
   busy = false;
 
   ionViewWillEnter() {
@@ -108,17 +110,28 @@ export class RecipeVersionsModalPage {
   async loadDeletedRecipes() {
     this.viewingRecipeId = undefined;
     this.versions = undefined;
-    this.deletedRecipes =
-      (await this.serverActionsService.recipes.getDeletedRecipes()) || [];
+    const deletedRecipes =
+      await this.serverActionsService.recipes.getDeletedRecipes();
+    this.loadFailed = !deletedRecipes;
+    this.deletedRecipes = deletedRecipes || [];
   }
 
   async loadVersions(recipeId: string) {
     this.viewingRecipeId = recipeId;
     this.versions = undefined;
-    this.versions =
-      (await this.serverActionsService.recipes.getRecipeVersions({
-        recipeId,
-      })) || [];
+    const versions = await this.serverActionsService.recipes.getRecipeVersions({
+      recipeId,
+    });
+    // A slow answer for a recipe the user has already left
+    if (this.viewingRecipeId !== recipeId) return;
+    this.loadFailed = !versions;
+    this.versions = versions || [];
+  }
+
+  nutritionEntries(version: RecipeVersion) {
+    return Object.entries(version.nutrition).filter(
+      ([, value]) => value !== null && value !== "",
+    );
   }
 
   formatDate(date: Date) {
@@ -174,6 +187,8 @@ export class RecipeVersionsModalPage {
       notes: version.notes,
       ingredients: version.ingredients,
       instructions: version.instructions,
+      // Keyed by the recipe's own field names; the server ignores any it does not know
+      ...version.nutrition,
     };
   }
 
@@ -197,7 +212,10 @@ export class RecipeVersionsModalPage {
     this.busy = true;
     const response = await this.serverActionsService.recipes.createRecipe({
       ...this.text(version),
-      rating: null,
+      rating: version.rating || null,
+      lastMadeAt: version.lastMadeAt
+        ? new Date(version.lastMadeAt).toISOString().slice(0, 10)
+        : null,
       folder: "main",
       labelIds: [],
       imageIds: [],

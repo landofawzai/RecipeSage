@@ -18,25 +18,25 @@ export const getDeletedRecipes = authenticatedProcedure
       z.object({
         recipeId: z.uuid(),
         title: z.string(),
-        deletedAt: z.date(),
+        lastUsedAt: z.date(),
         versionCount: z.number(),
       }),
     ),
   )
   .query(async ({ ctx }) => {
-    // The newest version of a deleted recipe is the text it had when it was deleted
+    // The newest kept version stands for the recipe: its text at deletion, unless the owner has deleted that version
     const rows = await prisma.$queryRaw<
       {
         recipeId: string;
         title: string;
-        deletedAt: Date;
+        lastUsedAt: Date;
         versionCount: number;
       }[]
     >`
       SELECT DISTINCT ON (v."recipeId")
         v."recipeId",
         v."title",
-        v."createdAt" AS "deletedAt",
+        v."createdAt" AS "lastUsedAt",
         (count(*) OVER (PARTITION BY v."recipeId"))::int AS "versionCount"
       FROM "RecipeVersions" v
       WHERE v."userId" = ${ctx.session.userId}::uuid
@@ -44,5 +44,5 @@ export const getDeletedRecipes = authenticatedProcedure
       ORDER BY v."recipeId", v."createdAt" DESC
     `;
 
-    return rows.sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
+    return rows.sort((a, b) => b.lastUsedAt.getTime() - a.lastUsedAt.getTime());
   });

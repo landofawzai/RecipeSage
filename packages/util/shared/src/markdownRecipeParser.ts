@@ -95,13 +95,16 @@ const DURATION_RE = /\d\s*(?:h|hrs?|hours?|m|mins?|minutes?)\b/i;
 const TRAILING_PARENS_RE = /\([^()]*\)[^\p{L}\p{N}]*$/u;
 
 function stripMarkdownFormatting(text: string): string {
-  return text
-    .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/__(.+?)__/g, "$1")
-    .replace(/\*(.+?)\*/g, "$1")
-    .replace(/_([^\s_](?:.*?[^\s_])?)_/g, "$1")
-    .replace(/`(.+?)`/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  return (
+    text
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/__(.+?)__/g, "$1")
+      // Not "5*3 cm*2" or "1 * 2 cups": a lone asterisk beside a letter, a digit or a space is not emphasis
+      .replace(/(^|[^\w*])\*([^\s*](?:.*?[^\s*])?)\*(?![\w*])/g, "$1$2")
+      .replace(/_([^\s_](?:.*?[^\s_])?)_/g, "$1")
+      .replace(/`(.+?)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+  );
 }
 
 function stripListMarker(line: string): string {

@@ -425,25 +425,29 @@ model Recipe {
 /// The text of a recipe as it was before a change or before it was deleted. Rows are written by the database
 /// trigger recipes_save_version, and go only when their owner deletes them.
 model RecipeVersion {
-  id           String   @id @default(uuid()) @db.Uuid
+  id           String    @id @default(uuid()) @db.Uuid
   /// The id the recipe has or had: there is no relation, because a version outlives its recipe
-  recipeId     String   @db.Uuid
-  userId       String   @db.Uuid
-  title        String   @db.VarChar(255)
-  description  String   @default("")
-  yield        String   @default("")
-  activeTime   String   @default("")
-  totalTime    String   @default("")
-  source       String   @default("")
-  url          String   @default("")
-  notes        String   @default("")
-  ingredients  String   @default("")
-  instructions String   @default("")
+  recipeId     String    @db.Uuid
+  userId       String    @db.Uuid
+  title        String    @db.VarChar(255)
+  description  String    @default("")
+  yield        String    @default("")
+  activeTime   String    @default("")
+  totalTime    String    @default("")
+  source       String    @default("")
+  url          String    @default("")
+  notes        String    @default("")
+  ingredients  String    @default("")
+  instructions String    @default("")
+  rating       Int?
+  lastMadeAt   DateTime? @db.Date
+  /// Every nutrition column the recipe had, by column name
+  nutrition    Json      @default("{}")
   /// When this text was written
-  writtenAt    DateTime @db.Timestamptz(6)
+  writtenAt    DateTime  @db.Timestamptz(6)
   /// When this text was replaced
-  createdAt    DateTime @default(now()) @db.Timestamptz(6)
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, recipeId, createdAt(sort: Desc)], map: "recipe_versions_user_id_recipe_id_created_at")
   @@map("RecipeVersions")
