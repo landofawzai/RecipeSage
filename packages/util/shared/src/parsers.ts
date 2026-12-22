@@ -105,7 +105,8 @@ export interface InlineImageRef {
 }
 
 export const imageTokenRegex =
-  /!\[\s*image\s*:\s*(\d+)\s*(?::\s*([a-z]+)\s*)?(?:\|([^\]]+))?\]/gi;
+  // The caption has a length limit so that a long line of unclosed tokens cannot stall the page
+  /!\[\s*image\s*:\s*(\d+)\s*(?::\s*([a-z]+)\s*)?(?:\|([^\]]{1,1000}))?\]/gi;
 
 const INLINE_IMAGE_SIZE_MODIFIERS = new Set([
   "small",
