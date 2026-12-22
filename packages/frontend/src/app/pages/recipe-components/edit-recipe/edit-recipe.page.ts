@@ -94,6 +94,7 @@ import {
 } from "@ionic/angular";
 import {
   cameraOutline,
+  clipboardOutline,
   closeOutline,
   codeSlashOutline,
   cutOutline,
@@ -204,6 +205,7 @@ export class EditRecipePage {
   constructor() {
     addIcons({
       cameraOutline,
+      clipboardOutline,
       closeOutline,
       codeSlashOutline,
       cutOutline,
@@ -459,10 +461,13 @@ export class EditRecipePage {
     this.selectedLinkedRecipes = [];
   }
 
-  private async confirmReplaceForShare(): Promise<boolean> {
+  private async confirmReplaceForShare(
+    keys = "pages.editRecipe.shareReplace",
+    params = {},
+  ): Promise<boolean> {
     const [header, message, cancel, replace] = await Promise.all([
-      this.translate.get("pages.editRecipe.shareReplace.header").toPromise(),
-      this.translate.get("pages.editRecipe.shareReplace.message").toPromise(),
+      this.translate.get(`${keys}.header`).toPromise(),
+      this.translate.get(`${keys}.message`, params).toPromise(),
       this.translate.get("generic.cancel").toPromise(),
       this.translate.get("pages.editRecipe.shareReplace.confirm").toPromise(),
     ]);
@@ -1682,45 +1687,72 @@ export class EditRecipePage {
 
   isClipMarkdownModalOpen = false;
   clipMarkdownInput = "";
+  /** Browsers only allow reading the clipboard over https or on localhost */
+  canPasteClipMarkdown = !!navigator.clipboard?.readText;
 
   clipFromMarkdown() {
     this.clipMarkdownInput = "";
     this.isClipMarkdownModalOpen = true;
   }
 
-  async submitClipMarkdown() {
-    if (!this.clipMarkdownInput || this.clipMarkdownInput.length < 10) {
-      const error = await this.translate.get("generic.error").toPromise();
-      const invalid = await this.translate
-        .get("pages.editRecipe.clipMarkdown.invalid")
-        .toPromise();
-      const okay = await this.translate.get("generic.okay").toPromise();
-      (
-        await this.alertCtrl.create({
-          header: error,
-          message: invalid,
-          buttons: [{ text: okay }],
-        })
-      ).present();
+  async pasteClipMarkdown() {
+    try {
+      this.clipMarkdownInput = await navigator.clipboard.readText();
+    } catch {
+      await this.showClipMarkdownError("pages.editRecipe.clipMarkdown.noPaste");
       return;
     }
-    this.isClipMarkdownModalOpen = false;
-    this._clipFromMarkdown(this.clipMarkdownInput);
+    await this.submitClipMarkdown();
   }
 
-  _clipFromMarkdown(text: string) {
-    const parsed = parseMarkdownRecipe(text);
+  async submitClipMarkdown() {
+    if (!this.clipMarkdownInput || this.clipMarkdownInput.length < 10) {
+      await this.showClipMarkdownError("pages.editRecipe.clipMarkdown.invalid");
+      return;
+    }
 
-    this.recipe.title = parsed.title;
-    this.recipe.description = parsed.description;
-    this.recipe.source = parsed.source;
-    this.recipe.yield = parsed.yield;
-    this.recipe.activeTime = parsed.activeTime;
-    this.recipe.totalTime = parsed.totalTime;
-    this.recipe.ingredients = parsed.ingredients;
-    this.recipe.instructions = parsed.instructions;
-    this.recipe.notes = parsed.notes;
+    const parsed = parseMarkdownRecipe(this.clipMarkdownInput);
+    const found = (Object.keys(parsed) as (keyof typeof parsed)[]).filter(
+      (field) => parsed[field],
+    );
+    const replaced = found.filter((field) => {
+      const current = this.recipe[field]?.trim();
+      return current && current !== parsed[field];
+    });
+
+    if (replaced.length) {
+      const labels = await Promise.all(
+        replaced.map((field) =>
+          this.translate
+            .get(
+              `pages.editRecipe.input.${field === "url" ? "sourceUrl" : field}`,
+            )
+            .toPromise(),
+        ),
+      );
+      const confirmed = await this.confirmReplaceForShare(
+        "pages.editRecipe.clipMarkdown.replace",
+        { fields: labels.join(", ") },
+      );
+      if (!confirmed) return;
+    }
+
+    this.isClipMarkdownModalOpen = false;
+    for (const field of found) this.recipe[field] = parsed[field];
     this.markAsDirty();
+  }
+
+  private async showClipMarkdownError(messageKey: string) {
+    const header = await this.translate.get("generic.error").toPromise();
+    const message = await this.translate.get(messageKey).toPromise();
+    const okay = await this.translate.get("generic.okay").toPromise();
+    (
+      await this.alertCtrl.create({
+        header,
+        message,
+        buttons: [{ text: okay }],
+      })
+    ).present();
   }
 
   isClipUrlModalOpen = false;

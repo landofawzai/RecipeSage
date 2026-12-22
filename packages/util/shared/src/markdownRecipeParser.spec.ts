@@ -308,6 +308,197 @@ describe("parseMarkdownRecipe", () => {
     });
   });
 
+  describe("looser headings", () => {
+    const expected = {
+      title: "Pancakes",
+      ingredients: "flour",
+      instructions: "Mix",
+    };
+
+    it.each([
+      [
+        "### sections",
+        "# Pancakes\n### Ingredients\n- flour\n### Instructions\n1. Mix",
+      ],
+      [
+        "## title, ### sections",
+        "## Pancakes\n### Ingredients\n- flour\n### Instructions\n1. Mix",
+      ],
+      [
+        "# sections",
+        "# Pancakes\n# Ingredients\n- flour\n# Directions\n1. Mix",
+      ],
+      [
+        "bold",
+        "**Pancakes**\n\n**Ingredients:**\n- flour\n\n**Instructions**:\n1. Mix",
+      ],
+      ["plain with colon", "Pancakes\n\nIngredients:\nflour\n\nMethod:\nMix"],
+      ["plain", "Pancakes\n\nINGREDIENTS\n•\tflour\n\nDirections\n1.\tMix"],
+      [
+        "emoji",
+        "# Pancakes\n## 🥣 Ingredients\n- flour\n## 👩‍🍳 Instructions\n1. Mix",
+      ],
+    ])("reads %s", (_name, input) => {
+      expect(parseMarkdownRecipe(input)).toMatchObject(expected);
+    });
+
+    it("keeps ### as sub-sections when ## marks the sections", () => {
+      const result = parseMarkdownRecipe(
+        "# R\n## Ingredients\n- flour\n## Instructions\n### Preparation\n1. Mix",
+      );
+      expect(result.instructions).toBe("[Preparation]\nMix");
+    });
+
+    it("keeps #### as sub-sections when ### marks the sections", () => {
+      const result = parseMarkdownRecipe(
+        "## R\n### Ingredients\n#### Sauce\n- oil\n### Instructions\n1. Mix\n## Tips\n- Rest it",
+      );
+      expect(result.ingredients).toBe("[Sauce]\noil");
+      expect(result.notes).toBe("Rest it");
+    });
+
+    it("turns bold lines in ingredients into sub-sections, but not bold sentences", () => {
+      const result = parseMarkdownRecipe(
+        "# R\n## Ingredients\n**For the sauce:**\n- oil\n## Instructions\n1. **Mix**\n**Do not overmix.**",
+      );
+      expect(result.ingredients).toBe("[For the sauce]\noil");
+      expect(result.instructions).toBe("Mix\nDo not overmix.");
+    });
+
+    it("turns a plain line ending in a colon into an ingredient sub-section", () => {
+      const result = parseMarkdownRecipe(
+        "R\nIngredients\n1 egg\nFor the topping:\nberries\nDirections\nDo this:\nMix",
+      );
+      expect(result.ingredients).toBe("1 egg\n[For the topping]\nberries");
+      expect(result.instructions).toBe("Do this:\nMix");
+    });
+
+    it("uses the heading as title when a sentence comes first", () => {
+      const result = parseMarkdownRecipe(
+        "Here is a great one:\n\n# Pancakes\n## Ingredients\n- flour",
+      );
+      expect(result.title).toBe("Pancakes");
+      expect(result.description).toBe("Here is a great one:");
+    });
+
+    it("does not take an ingredient as the title when there is none", () => {
+      const result = parseMarkdownRecipe("## Ingredients\n- flour\n- eggs");
+      expect(result.title).toBe("");
+      expect(result.ingredients).toBe("flour\neggs");
+    });
+
+    it("keeps what a section header says in parentheses", () => {
+      const result = parseMarkdownRecipe(
+        "# R\n## Ingredients (serves 4)\n- flour",
+      );
+      expect(result.ingredients).toBe("flour");
+      expect(result.notes).toBe("Ingredients (serves 4)");
+    });
+  });
+
+  describe("values on the same line", () => {
+    it("reads servings and times", () => {
+      const result = parseMarkdownRecipe(
+        "# R\nTasty.\n**Servings:** 4\n- **Prep Time**: 10 min\nCook time: 20 min\n## Ingredients\n- flour",
+      );
+      expect(result).toMatchObject({
+        description: "Tasty.",
+        yield: "4",
+        activeTime: "10 min",
+        totalTime: "20 min",
+      });
+    });
+
+    it("reads several on one line and keeps cook time next to a total time", () => {
+      const result = parseMarkdownRecipe(
+        "# R\n**Prep Time:** 10 min | **Cook Time:** 20 min | **Total Time:** 30 min\n## Ingredients\n- flour",
+      );
+      expect(result.activeTime).toBe("10 min");
+      expect(result.totalTime).toBe("30 min");
+      expect(result.notes).toBe("Cook Time: 20 min");
+    });
+
+    it("does not join cook time and total time sections", () => {
+      const result = parseMarkdownRecipe(
+        "# R\n## Cook Time\n20 min\n## Total Time\n30 min\n## Ingredients\n- flour",
+      );
+      expect(result.totalTime).toBe("30 min");
+      expect(result.notes).toBe("[Cook Time]\n20 min");
+    });
+
+    it("leaves steps that look like labels alone", () => {
+      const result = parseMarkdownRecipe(
+        "# R\n## Instructions\n1. Mix\n2. Time: 10 minutes per side",
+      );
+      expect(result.instructions).toBe("Mix\nTime: 10 minutes per side");
+      expect(result.totalTime).toBe("");
+    });
+  });
+
+  describe("source link", () => {
+    const recipe = "# R\n## Ingredients\n- flour\n## Instructions\n1. Mix\n";
+
+    it.each([
+      [
+        "a labeled link",
+        "Source: https://example.com/my_best_recipe",
+        "",
+        "https://example.com/my_best_recipe",
+      ],
+      [
+        "a labeled name and link",
+        "**Source:** [Grandma](https://example.com/a)",
+        "Grandma",
+        "https://example.com/a",
+      ],
+      [
+        "a name with a link in parentheses",
+        "Source: Grandma (https://example.com/a)",
+        "Grandma",
+        "https://example.com/a",
+      ],
+      [
+        "a source section",
+        "## Source\nhttps://example.com/a",
+        "",
+        "https://example.com/a",
+      ],
+      [
+        "a link on its own line",
+        "<https://example.com/a>",
+        "",
+        "https://example.com/a",
+      ],
+      ["a name only", "Source: Grandma", "Grandma", ""],
+    ])("reads %s", (_name, end, source, url) => {
+      const result = parseMarkdownRecipe(recipe + end);
+      expect(result).toMatchObject({ source, url, instructions: "Mix" });
+    });
+
+    it("uses the only link in the text, and keeps the text", () => {
+      const result = parseMarkdownRecipe(
+        recipe + "## Notes\nAdapted from [Kitchen](https://example.com/a).",
+      );
+      expect(result.url).toBe("https://example.com/a");
+      expect(result.notes).toBe("Adapted from Kitchen.");
+    });
+
+    it("prefers the source link and keeps other links in the notes", () => {
+      const result = parseMarkdownRecipe(
+        recipe + "https://video.example.com/v\nSource: https://example.com/a",
+      );
+      expect(result.url).toBe("https://example.com/a");
+      expect(result.notes).toBe("https://video.example.com/v");
+    });
+
+    it("does not guess between several links in the text", () => {
+      const result = parseMarkdownRecipe(
+        recipe + "## Notes\n[a](https://a.example) or [b](https://b.example)",
+      );
+      expect(result.url).toBe("");
+    });
+  });
+
   describe("full integration test", () => {
     it("parses a complete recipe in the user's example format", () => {
       const input = `# Moist & Flavorful Instant Pot Pork Loin Back Ribs

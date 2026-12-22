@@ -19,6 +19,8 @@ const SECTION_FIELD_MAP: Record<string, RecipeField> = {
   servings: "yield",
   serves: "yield",
   portions: "yield",
+  makes: "yield",
+  yields: "yield",
   // totalTime
   "total time": "totalTime",
   "cook time": "totalTime",
@@ -50,9 +52,15 @@ const SECTION_FIELD_MAP: Record<string, RecipeField> = {
   about: "description",
   intro: "description",
   introduction: "description",
-  // source
+  // source (a link in it goes to url)
   source: "source",
+  url: "source",
+  link: "source",
+  "original recipe": "source",
 };
+
+/** When there is also a "Total Time", these go to the notes instead of joining it. */
+const PARTIAL_TIMES = new Set(["cook time", "cooking time", "time"]);
 
 /**
  * Section headers that map to notes but should include a bracket-notation
@@ -70,11 +78,18 @@ const LIST_FIELDS = new Set<RecipeField>([
 ]);
 
 const HORIZONTAL_RULE_RE = /^(-{3,}|\*{3,}|_{3,})$/;
-const H1_RE = /^#\s+(.+)$/;
-const H2_RE = /^##\s+(.+)$/;
-const H3_RE = /^###\s+(.+)$/;
-const LIST_MARKER_RE = /^(?:[-*+]|\d+[.)]) +/;
+const HEADING_RE = /^(#{1,6})\s+(.+)$/;
+const LIST_MARKER_RE = /^(?:[-*+•]|\d+[.)])\s+/;
 const CHECKBOX_RE = /^- \[[ x]\] +/i;
+/** "**For the sauce:**" alone on a line, but not a bold sentence. */
+const BOLD_LINE_RE = /^(\*\*|__)([^*_]*[^*_.!?])\1:?$/;
+/** "Servings: 4", "**Prep Time:** 10 min" */
+const LABELED_VALUE_RE = /^[*_]*([\p{L}' -]+?)[*_]*\s*:\s*[*_]*\s*(.+)$/u;
+const LINK_RE = /https?:\/\/[^\s<>()[\]]+/g;
+const ONLY_LINK_RE = /^<?(https?:\/\/[^\s<>()[\]]+)>?$/;
+const TOTAL_TIME_RE = /\btotal time[*_]*\s*(?::|$)/im;
+/** "## Ingredients (serves 4)" */
+const TRAILING_PARENS_RE = /\([^()]*\)[^\p{L}\p{N}]*$/u;
 
 function stripMarkdownFormatting(text: string): string {
   return text
@@ -86,33 +101,27 @@ function stripMarkdownFormatting(text: string): string {
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
 }
 
-function normalizeSectionHeader(raw: string): {
-  field: RecipeField;
-  notesHeader: string | null;
-} | null {
-  const cleaned = raw.replace(/:$/, "").trim().toLowerCase();
-
-  // Check if it maps to notes with a bracket header
-  const notesHeader = NOTES_WITH_HEADER_SECTIONS[cleaned];
-  if (notesHeader) {
-    return { field: "notes", notesHeader };
-  }
-
-  const field = SECTION_FIELD_MAP[cleaned];
-  if (field) {
-    return { field, notesHeader: null };
-  }
-
-  // Unrecognized section → route to notes with a bracket header
-  return { field: "notes", notesHeader: raw.replace(/:$/, "").trim() };
-}
-
 function stripListMarker(line: string): string {
   return line.replace(CHECKBOX_RE, "").replace(LIST_MARKER_RE, "");
 }
 
 function stripSubsectionNumberPrefix(text: string): string {
   return text.replace(/^\d+[.)]\s*/, "");
+}
+
+/** "🥣 **Ingredients (serves 4):**" → "ingredients" */
+function normalizeName(text: string): string {
+  return text
+    .replace(TRAILING_PARENS_RE, "")
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+    .replace(/’/g, "'")
+    .toLowerCase();
+}
+
+function findLinks(text: string): string[] {
+  return (text.match(LINK_RE) || []).map((link) =>
+    link.replace(/[.,;:!]+$/, ""),
+  );
 }
 
 function appendLine(
@@ -146,112 +155,198 @@ export function parseMarkdownRecipe(markdown: string): ParsedMarkdownRecipe {
   }
 
   // Normalize line endings and handle backslash continuations
-  const normalized = markdown.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  // Replace backslash + newline with a space (line continuation)
-  const text = normalized.replace(/\\\n/g, " ");
+  const text = markdown
+    .replace(/\r\n?/g, "\n")
+    // Replace backslash + newline with a space (line continuation)
+    .replace(/\\\n/g, " ");
 
-  const lines = text.split("\n");
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !HORIZONTAL_RULE_RE.test(line));
 
-  let currentField: RecipeField | null = null;
-  let titleFound = false;
-  let firstSectionFound = false;
+  const hasTotalTime = TOTAL_TIME_RE.test(text);
+  const isExtraTime = (name: string) => hasTotalTime && PARTIAL_TIMES.has(name);
+  const getField = (name: string): RecipeField | undefined => {
+    if (isExtraTime(name)) return "notes";
+    if (Object.hasOwn(NOTES_WITH_HEADER_SECTIONS, name)) return "notes";
+    return Object.hasOwn(SECTION_FIELD_MAP, name)
+      ? SECTION_FIELD_MAP[name]
+      : undefined;
+  };
 
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    const trimmed = rawLine.trim();
+  const headings = lines.flatMap((line) => {
+    const match = line.match(HEADING_RE);
+    return match
+      ? [{ level: match[1].length, field: getField(normalizeName(match[2])) }]
+      : [];
+  });
+  // The heading level this text uses for its sections: deeper ones are sub-sections
+  const main = headings.filter(
+    ({ field }) => field === "ingredients" || field === "instructions",
+  );
+  const known = main.length ? main : headings.filter(({ field }) => field);
+  const sectionLevel = known.length
+    ? Math.min(...known.map((h) => h.level))
+    : 2;
 
-    // Skip horizontal rules
-    if (HORIZONTAL_RULE_RE.test(trimmed)) {
-      continue;
-    }
+  /** The field a line starts, if it is a recognized section header */
+  const getSectionField = (line: string): RecipeField | undefined => {
+    if (LIST_MARKER_RE.test(line)) return undefined;
+    const heading = line.match(HEADING_RE);
+    if (heading && heading[1].length > sectionLevel) return undefined;
+    return getField(normalizeName(heading ? heading[2] : line));
+  };
 
-    // Skip empty lines
-    if (!trimmed) {
-      continue;
-    }
+  /** "Prep: 10 min | Servings: 4" as field/value pairs, if every part is one */
+  const getLabeledValues = (line: string) => {
+    const pairs = stripListMarker(line)
+      .split(/\s*[|•·]\s*/)
+      .filter(Boolean)
+      .map((part) => {
+        const match = part.match(LABELED_VALUE_RE);
+        const name = match ? normalizeName(match[1]) : "";
+        const field = getField(name);
+        if (!match || !field) return null;
+        if (isExtraTime(name)) return { field, value: part };
+        return LIST_FIELDS.has(field) || field === "description"
+          ? null
+          : { field, value: match[2].replace(/[*_]+$/, "") };
+      });
+    return pairs.every((pair) => pair !== null) ? pairs : [];
+  };
 
-    // Check for H1 (title)
-    const h1Match = trimmed.match(H1_RE);
-    if (h1Match && !titleFound) {
-      result.title = stripMarkdownFormatting(h1Match[1].trim());
-      titleFound = true;
-      currentField = "description";
-      continue;
-    }
-
-    // Check for H2 (section header)
-    const h2Match = trimmed.match(H2_RE);
-    if (h2Match) {
-      firstSectionFound = true;
-      const sectionInfo = normalizeSectionHeader(h2Match[1]);
-      if (sectionInfo) {
-        currentField = sectionInfo.field;
-        if (sectionInfo.notesHeader) {
-          appendLine(result, "notes", `[${sectionInfo.notesHeader}]`);
-        }
-      }
-      continue;
-    }
-
-    // Check for H3 (sub-section header)
-    const h3Match = trimmed.match(H3_RE);
-    if (h3Match) {
-      // If we haven't found a title yet, treat this as a subtitle/description
-      if (!firstSectionFound && titleFound) {
-        appendLine(
-          result,
-          "description",
-          stripMarkdownFormatting(h3Match[1].trim()),
-        );
-        continue;
-      }
-
-      // Within a list field, convert to bracket notation
-      if (currentField && LIST_FIELDS.has(currentField)) {
-        const headerText = stripSubsectionNumberPrefix(
-          stripMarkdownFormatting(h3Match[1].trim()),
-        );
-        appendLine(result, currentField, `[${headerText}]`);
-      }
-      continue;
-    }
-
-    // If no title found yet, use the first non-empty line
-    if (!titleFound) {
-      result.title = stripMarkdownFormatting(trimmed);
-      titleFound = true;
-      currentField = "description";
-      continue;
-    }
-
-    // If we're not in any section yet, accumulate into description
-    if (!firstSectionFound) {
-      appendLine(result, "description", stripMarkdownFormatting(trimmed));
-      continue;
-    }
-
-    // We have a content line within a section
-    if (!currentField) continue;
-
-    const strippedLine = stripMarkdownFormatting(
-      stripListMarker(trimmed),
-    ).trim();
-
-    if (!strippedLine) continue;
-
-    if (LIST_FIELDS.has(currentField)) {
-      appendLine(result, currentField, strippedLine);
-    } else {
-      // For scalar fields, append with space or newline
-      if (result[currentField]) {
-        result[currentField] += "\n" + strippedLine;
-      } else {
-        result[currentField] = strippedLine;
-      }
-    }
+  const firstSection = lines.findIndex((line) => getSectionField(line));
+  const intro = firstSection === -1 ? lines : lines.slice(0, firstSection);
+  let titleIndex = intro.findIndex((line) => {
+    const level = line.match(HEADING_RE)?.[1].length;
+    return level && (level === 1 || level < sectionLevel);
+  });
+  if (titleIndex === -1) {
+    titleIndex = intro.findIndex(
+      (line) => !ONLY_LINK_RE.test(line) && !getLabeledValues(line).length,
+    );
   }
 
-  // Trim all fields
+  let currentField: RecipeField = "description";
+  let inSection = false;
+  let sourceLink = "";
+  const loneLinks: string[] = [];
+
+  const addSource = (value: string) => {
+    sourceLink ||= findLinks(value)[0] || "";
+    const name = stripMarkdownFormatting(
+      value
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(LINK_RE, "")
+        .replace(/\(\s*\)|<\s*>/g, ""),
+    ).replace(/[\s,:–-]+$/, "");
+    if (name) appendLine(result, "source", name);
+  };
+
+  lines.forEach((line, i) => {
+    const heading = line.match(HEADING_RE);
+    const headingText = heading && stripMarkdownFormatting(heading[2].trim());
+
+    if (i === titleIndex) {
+      result.title = headingText ?? stripMarkdownFormatting(line);
+      return;
+    }
+
+    const sectionField = getSectionField(line);
+    if (sectionField) {
+      currentField = sectionField;
+      inSection = true;
+      const label = headingText ?? stripMarkdownFormatting(line);
+      const name = normalizeName(label);
+      const notesHeader = isExtraTime(name)
+        ? label.replace(/:$/, "")
+        : NOTES_WITH_HEADER_SECTIONS[name];
+      if (notesHeader) appendLine(result, "notes", `[${notesHeader}]`);
+      // Keep what the parentheses said, such as "Ingredients (serves 4)"
+      else if (TRAILING_PARENS_RE.test(label))
+        appendLine(result, "notes", label);
+      return;
+    }
+
+    if (heading && headingText) {
+      const level = heading[1].length;
+      if (!inSection && level > 2) {
+        // A subtitle under the title
+        appendLine(result, "description", headingText);
+      } else if (level > sectionLevel && LIST_FIELDS.has(currentField)) {
+        const subsection = stripSubsectionNumberPrefix(headingText);
+        appendLine(result, currentField, `[${subsection}]`);
+      } else if (level <= sectionLevel) {
+        // Unrecognized section → route to notes with a bracket header
+        currentField = "notes";
+        inSection = true;
+        appendLine(
+          result,
+          "notes",
+          `[${headingText.replace(/:$/, "").trim()}]`,
+        );
+      } else {
+        appendLine(result, "notes", headingText);
+      }
+      return;
+    }
+
+    if (currentField === "source") {
+      addSource(stripListMarker(line));
+      return;
+    }
+
+    const loneLink = stripListMarker(line).match(ONLY_LINK_RE);
+    if (loneLink) {
+      loneLinks.push(loneLink[1]);
+      return;
+    }
+
+    const inSteps =
+      currentField === "ingredients" || currentField === "instructions";
+    const labeled = getLabeledValues(line);
+    if (
+      labeled.length &&
+      labeled.every(
+        ({ field }) =>
+          field === "source" ||
+          (!inSteps && (field === "notes" || !result[field])),
+      )
+    ) {
+      for (const { field, value } of labeled) {
+        if (field === "source") addSource(value);
+        else appendLine(result, field, stripMarkdownFormatting(value).trim());
+      }
+      return;
+    }
+
+    // "**For the sauce**", or a plain "For the sauce:" between ingredients
+    const isSubsection =
+      BOLD_LINE_RE.test(line) ||
+      (currentField === "ingredients" &&
+        line.endsWith(":") &&
+        !LIST_MARKER_RE.test(line));
+    if (inSteps && isSubsection) {
+      const subsection = stripMarkdownFormatting(line).replace(/:+$/, "");
+      appendLine(result, currentField, `[${subsection.trim()}]`);
+      return;
+    }
+
+    const content = stripMarkdownFormatting(
+      inSection ? stripListMarker(line) : line,
+    ).trim();
+    if (content) appendLine(result, currentField, content);
+  });
+
+  // The labeled source link wins, then a link on its own line, then the only link there is
+  const allLinks = new Set(findLinks(text));
+  result.url =
+    sourceLink || loneLinks[0] || (allLinks.size === 1 ? [...allLinks][0] : "");
+  for (const link of new Set(loneLinks)) {
+    if (link !== result.url) appendLine(result, "notes", link);
+  }
+
   for (const key of Object.keys(result) as RecipeField[]) {
     result[key] = result[key].trim();
   }
