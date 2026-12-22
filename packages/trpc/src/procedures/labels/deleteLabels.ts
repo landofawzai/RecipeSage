@@ -1,25 +1,35 @@
 import { prisma } from "@recipesage/prisma";
-import { publicProcedure } from "../../trpc";
-import { validateTrpcSession } from "@recipesage/util/server/general";
+import { authenticatedProcedure } from "../../trpc";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import {
+  deleteRecipesAndEnqueueImageDeletion,
+  markRecipesForResync,
+} from "@recipesage/util/server/db";
 
-export const deleteLabels = publicProcedure
+export const deleteLabels = authenticatedProcedure
+  .meta({
+    openapi: {
+      method: "POST",
+      path: "/labels/deleteLabels",
+      tags: ["labels"],
+      summary: "Delete multiple labels",
+      protect: true,
+    },
+  })
   .input(
     z.object({
       ids: z.array(z.uuid()).min(1).max(100),
       includeAttachedRecipes: z.boolean().optional(),
     }),
   )
+  .output(z.string())
   .mutation(async ({ ctx, input }) => {
-    const session = ctx.session;
-    validateTrpcSession(session);
-
     const labelIdsToDelete = new Set(input.ids);
 
     const labels = await prisma.label.findMany({
       where: {
-        userId: session.userId,
+        userId: ctx.session.userId,
         id: {
           in: [...labelIdsToDelete],
         },
@@ -42,35 +52,50 @@ export const deleteLabels = publicProcedure
 
     await prisma.$transaction(
       async (tx) => {
-        if (input.includeAttachedRecipes) {
-          const recipeLabels = await tx.recipeLabel.findMany({
-            where: {
-              labelId: {
-                in: input.ids,
+        const recipeLabels = input.includeAttachedRecipes
+          ? await tx.recipeLabel.findMany({
+              where: {
+                labelId: {
+                  in: input.ids,
+                },
               },
-            },
-            select: {
-              recipeId: true,
-            },
-          });
+              select: {
+                recipeId: true,
+              },
+            })
+          : [];
 
-          await tx.recipe.deleteMany({
-            where: {
-              id: {
-                in: recipeLabels.map((label) => label.recipeId),
+        await markRecipesForResync(
+          {
+            recipeLabels: {
+              some: {
+                labelId: {
+                  in: input.ids,
+                },
               },
             },
-          });
-        }
+          },
+          tx,
+        );
 
         await tx.label.deleteMany({
           where: {
-            userId: session.userId,
+            userId: ctx.session.userId,
             id: {
               in: input.ids,
             },
           },
         });
+
+        await deleteRecipesAndEnqueueImageDeletion(
+          ctx.session.userId,
+          {
+            id: {
+              in: recipeLabels.map((recipeLabel) => recipeLabel.recipeId),
+            },
+          },
+          tx,
+        );
       },
       {
         timeout: 60000,

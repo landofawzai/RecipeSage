@@ -3,9 +3,12 @@
 const dateFields = new Set([
   "createdAt",
   "updatedAt",
+  "syncUpdatedAt",
   "scheduled",
   "indexedAt",
   "expires",
+  "expiresAt",
+  "lastUsedAt",
 ]);
 
 function transformDateFields<T>(payload: Record<string, any>): T {

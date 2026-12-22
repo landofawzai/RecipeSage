@@ -6,51 +6,44 @@
 
     <ion-buttons slot="end">
       <ion-button (click)="cancel()">
-        <ion-icon name="close" slot="icon-only"></ion-icon>
+        <ion-icon name="close-outline" slot="icon-only"></ion-icon>
       </ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
 
-<ion-content class="ion-padding">
-  <ion-item lines="none">
-    <ion-input
-      labelPlacement="stacked"
-      label="{{ 'pages.manageLabelGroupModal.groupTitle' | translate }}"
-      placeholder="{{
-        'pages.manageLabelGroupModal.groupTitlePlaceholder' | translate
-      }}"
-      helperText="{{
-        'pages.manageLabelGroupModal.groupTitleHint' | translate
-      }}"
-      (ionInput)="title = $event.detail.value || ''"
-      [value]="title"
-    ></ion-input>
-  </ion-item>
+<ion-content class="ion-padding grouped-content">
+  <text-input
+    label="{{ 'pages.manageLabelGroupModal.groupTitle' | translate }}"
+    placeholder="{{
+      'pages.manageLabelGroupModal.groupTitlePlaceholder' | translate
+    }}"
+    helperText="{{ 'pages.manageLabelGroupModal.groupTitleHint' | translate }}"
+    [(ngModel)]="title"
+  ></text-input>
 
-  <br />
-  <br />
+  <ion-list inset="true">
+    <ion-item-group>
+      <ion-item>
+        <ion-toggle
+          [checked]="warnWhenNotPresent"
+          (ionChange)="warnToggle($event)"
+        >
+          {{ "pages.manageLabelGroupModal.warn" | translate }}
+          <ion-label>
+            <p class="ion-text-wrap">
+              {{ "pages.manageLabelGroupModal.warnDescription" | translate }}
+            </p>
+          </ion-label>
+        </ion-toggle>
+      </ion-item>
+    </ion-item-group>
+  </ion-list>
 
-  <ion-item lines="none">
-    <ion-toggle [checked]="warnWhenNotPresent" (ionChange)="warnToggle($event)">
-      Warn me when I do not add
-      <ion-label>
-        <p class="ion-text-wrap">
-          When enabled, you will be warned if saving a recipe without a label in
-          this category attached
-        </p>
-      </ion-label>
-    </ion-toggle>
-  </ion-item>
-
-  <ion-item lines="none">
-    <ion-label>
-      {{ "pages.manageLabelGroupModal.labels" | translate }}
-      <p class="ion-text-wrap">
-        {{ "pages.manageLabelGroupModal.labelsHint" | translate }}
-      </p>
-    </ion-label>
-  </ion-item>
+  <h6>{{ "pages.manageLabelGroupModal.labels" | translate }}</h6>
+  <ion-note>{{
+    "pages.manageLabelGroupModal.labelsHint" | translate
+  }}</ion-note>
 
   <select-multiple-items
     [selectedItems]="mapLabelsToSelectableItems(selectedLabels)"
@@ -67,10 +60,25 @@
 </ion-content>
 
 <ion-footer class="ion-padding">
-  <ion-button (click)="save()" [disabled]="!title.length" expand="block">
+  <ion-button
+    (click)="save()"
+    [disabled]="!title.length || saving.busy()"
+    expand="block"
+  >
+    @if (saving.busy()) {
+      <ion-spinner slot="start" name="crescent"></ion-spinner>
+    }
     {{ "generic.save" | translate }}
   </ion-button>
-  <ion-button color="danger" (click)="delete()" expand="block">
+  <ion-button
+    color="danger"
+    (click)="delete()"
+    [disabled]="deleting.busy()"
+    expand="block"
+  >
+    @if (deleting.busy()) {
+      <ion-spinner slot="start" name="crescent"></ion-spinner>
+    }
     {{ "generic.delete" | translate }}
   </ion-button>
 </ion-footer>

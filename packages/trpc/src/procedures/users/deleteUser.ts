@@ -1,56 +1,98 @@
-import { publicProcedure } from "../../trpc";
-import { validateTrpcSession } from "@recipesage/util/server/general";
+import { authenticatedProcedure } from "../../trpc";
 import { prisma } from "@recipesage/prisma";
-import { deleteHangingImagesForUser } from "@recipesage/util/server/storage";
-import { deleteRecipes as deleteRecipesFromSearch } from "@recipesage/util/server/search";
-import * as Sentry from "@sentry/node";
+import {
+  enqueueImageDeletion,
+  revokeAppleAuthTokens,
+} from "@recipesage/util/server/general";
+import {
+  hangingImageWhere,
+  markRecipesForResync,
+} from "@recipesage/util/server/db";
+import { z } from "zod";
 
-export const deleteUser = publicProcedure.mutation(
-  async ({ ctx }): Promise<string> => {
-    const session = ctx.session;
-    validateTrpcSession(session);
+export const deleteUser = authenticatedProcedure
+  .meta({
+    openapi: {
+      method: "POST",
+      path: "/users/deleteUser",
+      tags: ["users"],
+      summary: "Delete the caller's account and all associated data",
+      protect: true,
+    },
+  })
+  .output(z.string())
+  .mutation(async ({ ctx }): Promise<string> => {
+    const appleAuthTokens = await prisma.appleAuthToken.findMany({
+      where: {
+        userId: ctx.session.userId,
+      },
+    });
 
     await prisma.$transaction(
       async (tx) => {
-        const allRecipeIds = await tx.recipe.findMany({
+        await markRecipesForResync(
+          {
+            OR: [
+              {
+                recipeLinks: {
+                  some: {
+                    linkedRecipe: {
+                      userId: ctx.session.userId,
+                    },
+                  },
+                },
+              },
+              {
+                fromUserId: ctx.session.userId,
+              },
+            ],
+          },
+          tx,
+        );
+
+        await tx.recipe.deleteMany({
           where: {
-            userId: session.userId,
+            userId: ctx.session.userId,
+          },
+        });
+        await tx.userProfileImage.deleteMany({
+          where: {
+            userId: ctx.session.userId,
+          },
+        });
+        await tx.discoverRecipe.deleteMany({
+          where: {
+            authorId: ctx.session.userId,
+          },
+        });
+
+        const hangingImages = await tx.image.findMany({
+          where: {
+            userId: ctx.session.userId,
+            ...hangingImageWhere,
           },
           select: {
             id: true,
           },
         });
 
-        await tx.recipe.deleteMany({
-          where: {
-            userId: session.userId,
-          },
-        });
-        await tx.userProfileImage.deleteMany({
-          where: {
-            userId: session.userId,
-          },
-        });
-
-        await deleteHangingImagesForUser(session.userId, tx);
-
         await tx.user.delete({
           where: {
-            id: session.userId,
+            id: ctx.session.userId,
           },
         });
 
-        await deleteRecipesFromSearch(allRecipeIds.map((el) => el.id)).catch(
-          (e) => {
-            Sentry.captureException(e);
-          },
+        await enqueueImageDeletion(
+          hangingImages.map((image) => image.id),
+          null,
         );
       },
       {
-        timeout: 60000,
+        timeout: 300000,
       },
     );
 
+    await revokeAppleAuthTokens(appleAuthTokens);
+
     return "Deleted";
-  },
-);
+  });

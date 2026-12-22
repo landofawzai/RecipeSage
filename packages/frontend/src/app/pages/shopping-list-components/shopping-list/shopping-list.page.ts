@@ -1,4 +1,10 @@
-import { Component, inject } from "@angular/core";
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  ChangeDetectionStrategy,
+} from "@angular/core";
 import { ActivatedRoute } from "@angular/router";
 import {
   NavController,
@@ -9,11 +15,11 @@ import {
 } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
 
-import { LoadingService } from "~/services/loading.service";
-import { WebsocketService } from "~/services/websocket.service";
-import { UtilService, RouteMap } from "~/services/util.service";
-import { PreferencesService } from "~/services/preferences.service";
+import { WebsocketService } from "../../../services/websocket.service";
+import { UtilService, RouteMap } from "../../../services/util.service";
+import { PreferencesService } from "../../../services/preferences.service";
 import {
+  getShoppingListCategoryI18nKey,
   ShoppingListItemSummariesByGroupAndCategory,
   ShoppingListPreferenceKey,
 } from "@recipesage/util/shared";
@@ -23,48 +29,80 @@ import { NewShoppingListItemModalPage } from "../new-shopping-list-item-modal/ne
 import { ShoppingListPopoverPage } from "../shopping-list-popover/shopping-list-popover.page";
 import { Title } from "@angular/platform-browser";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
+import { IS_NATIVE_IOS } from "../../../utils/isNativeIOS";
+import { createBusyState } from "../../../utils/createBusyState";
 import { ShoppingListItemComponent } from "../../../components/shopping-list-item/shopping-list-item.component";
 import { ShoppingListGroupComponent } from "../../../components/shopping-list-group/shopping-list-group.component";
 import { NullStateComponent } from "../../../components/null-state/null-state.component";
-import { TRPCService } from "../../../services/trpc.service";
+import { LoadErrorComponent } from "../../../components/load-error/load-error.component";
+import { ServerActionsService } from "../../../services/server-actions.service";
 import type {
   ShoppingListItemSummary,
   ShoppingListSummary,
-  UserPublic,
 } from "@recipesage/prisma";
-
-const categoryTitlesToi18n: Record<string, string> = {
-  uncategorized: "pages.shoppingList.category.uncategorized",
-  produce: "pages.shoppingList.category.produce",
-  dairy: "pages.shoppingList.category.dairy",
-  meat: "pages.shoppingList.category.meat",
-  bakery: "pages.shoppingList.category.bakery",
-  grocery: "pages.shoppingList.category.grocery",
-  liquor: "pages.shoppingList.category.liquor",
-  seafood: "pages.shoppingList.category.seafood",
-  nonfood: "pages.shoppingList.category.nonfood",
-  frozen: "pages.shoppingList.category.frozen",
-  canned: "pages.shoppingList.category.canned",
-  beverages: "pages.shoppingList.category.beverages",
-};
+import {
+  IonHeader,
+  IonToolbar,
+  IonButtons,
+  IonBackButton,
+  IonTitle,
+  IonButton,
+  IonIcon,
+  IonContent,
+  IonList,
+  IonListHeader,
+  IonItemGroup,
+  IonLabel,
+  IonItem,
+  IonFab,
+  IonFabButton,
+  IonSpinner,
+} from "@ionic/angular";
+import {
+  addOutline,
+  arrowUndoOutline,
+  cartOutline,
+  chevronDown,
+  chevronForward,
+  optionsOutline,
+  trashOutline,
+} from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "page-shopping-list",
   templateUrl: "shopping-list.page.html",
   styleUrls: ["shopping-list.page.scss"],
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
     ...SHARED_UI_IMPORTS,
     ShoppingListItemComponent,
     ShoppingListGroupComponent,
     NullStateComponent,
+    LoadErrorComponent,
+    IonHeader,
+    IonToolbar,
+    IonButtons,
+    IonBackButton,
+    IonTitle,
+    IonButton,
+    IonIcon,
+    IonContent,
+    IonList,
+    IonListHeader,
+    IonItemGroup,
+    IonLabel,
+    IonItem,
+    IonFab,
+    IonFabButton,
+    IonSpinner,
   ],
 })
 export class ShoppingListPage {
   navCtrl = inject(NavController);
   translate = inject(TranslateService);
-  loadingService = inject(LoadingService);
-  trpcService = inject(TRPCService);
+  serverActionsService = inject(ServerActionsService);
   websocketService = inject(WebsocketService);
   utilService = inject(UtilService);
   preferencesService = inject(PreferencesService);
@@ -75,15 +113,53 @@ export class ShoppingListPage {
   route = inject(ActivatedRoute);
   private titleService = inject(Title);
 
+  isNativeIOS = IS_NATIVE_IOS;
+
   defaultBackHref: string = RouteMap.ShoppingListsPage.getPath();
 
-  me?: UserPublic;
-  shoppingListId: string;
-  shoppingList?: ShoppingListSummary;
-  shoppingListItems?: ShoppingListItemSummary[];
+  private meQuery = this.serverActionsService.users.getMeAsSignal();
+  me = this.meQuery.value;
+  shoppingListId: string = (() => {
+    const id = this.route.snapshot.paramMap.get("shoppingListId");
+    if (!id) {
+      this.navCtrl.navigateRoot(RouteMap.ShoppingListsPage.getPath());
+      throw new Error("Shopping list ID not provided");
+    }
+    return id;
+  })();
+  private shoppingListQuery =
+    this.serverActionsService.shoppingLists.getShoppingListAsSignal(
+      {
+        id: this.shoppingListId,
+      },
+      {
+        404: () => this.handleListNoLongerAvailable(),
+      },
+    );
+  private shoppingListItemsQuery =
+    this.serverActionsService.shoppingLists.getShoppingListItemsAsSignal(
+      {
+        shoppingListId: this.shoppingListId,
+      },
+      {
+        404: () => this.handleListNoLongerAvailable(),
+      },
+    );
+  private shoppingListsQuery =
+    this.serverActionsService.shoppingLists.getShoppingListsAsSignal();
+  shoppingList = this.shoppingListQuery.value;
+  shoppingListItems = this.shoppingListItemsQuery.value;
+  shoppingListItemsStatus = this.shoppingListItemsQuery.status;
+  otherShoppingLists = computed<ShoppingListSummary[]>(() =>
+    (this.shoppingListsQuery.value() || [])
+      .filter((shoppingList) => shoppingList.id !== this.shoppingListId)
+      .sort((a, b) => a.title.localeCompare(b.title)),
+  );
 
   items: ShoppingListItemSummary[] = [];
   completedItems: ShoppingListItemSummary[] = [];
+  restoringCompletedItems = createBusyState();
+  removingCompletedItems = createBusyState();
   groupTitles: string[] = [];
   categoryTitles: string[] = [];
   categoryTitleCollapsed: Record<string, boolean> = {};
@@ -99,28 +175,39 @@ export class ShoppingListPage {
 
   reference = "0";
 
+  private handlingListNoLongerAvailable = false;
+
   constructor() {
-    const shoppingListId = this.route.snapshot.paramMap.get("shoppingListId");
-    if (shoppingListId) {
-      this.shoppingListId = shoppingListId;
-    } else {
-      this.navCtrl.navigateRoot(RouteMap.ShoppingListsPage.getPath());
-      throw new Error("Shopping list ID not provided");
-    }
+    addIcons({
+      addOutline,
+      arrowUndoOutline,
+      cartOutline,
+      chevronDown,
+      chevronForward,
+      optionsOutline,
+      trashOutline,
+    });
+    effect(() => {
+      const shoppingList = this.shoppingList();
+      const shoppingListItems = this.shoppingListItems();
+      if (!shoppingList || !shoppingListItems) return;
+      this.processList(shoppingListItems, shoppingList.categoryOrder);
+      this.translate
+        .get("generic.labeledPageTitle", { title: shoppingList.title })
+        .toPromise()
+        .then((title) => this.titleService.setTitle(title));
+    });
   }
 
   ionViewWillEnter() {
-    const loading = this.loadingService.start();
+    this.loadList();
+    this.shoppingListsQuery.refresh();
 
-    Promise.all([this.loadList(), this.loadMe()]).finally(() => {
-      loading.dismiss();
-    });
-
-    this.websocketService.on("shoppingList:itemsUpdated", this.onWSEvent);
+    this.websocketService.on("shoppinglist:updated", this.onWSEvent);
   }
 
   ionViewWillLeave() {
-    this.websocketService.off("shoppingList:itemsUpdated", this.onWSEvent);
+    this.websocketService.off("shoppinglist:updated", this.onWSEvent);
   }
 
   onWSEvent = (data: Record<string, string>) => {
@@ -133,41 +220,26 @@ export class ShoppingListPage {
     }
   };
 
-  refresh(loader: any) {
-    this.loadList().finally(() => {
-      loader.target.complete();
-    });
-  }
-
-  async loadMe() {
-    const me = await this.trpcService.handle(
-      this.trpcService.trpc.users.getMe.query(),
-    );
-    if (!me) return;
-
-    this.me = me;
-  }
-
   async processList(
     _items: ShoppingListItemSummary[],
     categoryOrder: string | null,
   ) {
     const items = _items
       .filter((item) => !item.completed)
-      .map((el) => {
-        el.categoryTitle = this.parseCategoryTitle(
+      .map((el) => ({
+        ...el,
+        categoryTitle: this.parseCategoryTitle(
           el.categoryTitle || "::uncategorized",
-        );
-        return el;
-      });
+        ),
+      }));
     const completedItems = _items
       .filter((item) => item.completed)
-      .map((el) => {
-        el.categoryTitle = this.parseCategoryTitle(
+      .map((el) => ({
+        ...el,
+        categoryTitle: this.parseCategoryTitle(
           el.categoryTitle || "::uncategorized",
-        );
-        return el;
-      });
+        ),
+      }));
 
     this.recipeIds = [];
     this.itemsByRecipeId = {};
@@ -216,93 +288,234 @@ export class ShoppingListPage {
     this.completedItems = sortedCompletedItems;
   }
 
-  async loadList() {
-    const [shoppingList, shoppingListItems] = await Promise.all([
-      this.trpcService.handle(
-        this.trpcService.trpc.shoppingLists.getShoppingList.query({
-          id: this.shoppingListId,
-        }),
-      ),
-      this.trpcService.handle(
-        this.trpcService.trpc.shoppingLists.getShoppingListItems.query({
-          shoppingListId: this.shoppingListId,
-        }),
-      ),
-    ]);
-    if (!shoppingList || !shoppingListItems) return;
-    this.shoppingList = shoppingList;
-    this.shoppingListItems = shoppingListItems;
+  loadList() {
+    this.shoppingListQuery.refresh();
+    this.shoppingListItemsQuery.refresh();
+  }
 
-    const title = await this.translate
-      .get("generic.labeledPageTitle", {
-        title: this.shoppingList.title,
-      })
+  async handleListNoLongerAvailable() {
+    if (this.handlingListNoLongerAvailable) return;
+    this.handlingListNoLongerAvailable = true;
+
+    const message = await this.translate
+      .get("pages.shoppingList.noLongerAvailable")
       .toPromise();
-    this.titleService.setTitle(title);
 
-    this.processList(shoppingListItems, shoppingList.categoryOrder);
+    const toast = await this.toastCtrl.create({
+      message,
+      duration: 5000,
+    });
+    toast.present();
+
+    this.navCtrl.navigateBack(RouteMap.ShoppingListsPage.getPath());
   }
 
   async completeItems(items: ShoppingListItemSummary[], completed: boolean) {
-    if (!this.shoppingList) return;
+    if (!this.shoppingList()) return;
 
     if (completed && this.preferences[ShoppingListPreferenceKey.PreferDelete]) {
       return this.removeItems(items);
     }
 
-    const loading = this.loadingService.start();
+    const reference = crypto.randomUUID();
+    this.reference = reference;
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.shoppingLists.updateShoppingListItems.mutate({
+    const response =
+      await this.serverActionsService.shoppingLists.updateShoppingListItems({
         shoppingListId: this.shoppingListId,
         items: items.map((item) => ({
           id: item.id,
           completed,
         })),
-      }),
-    );
+        reference,
+      });
     if (!response) return;
 
-    if (this.reference !== response.reference) {
-      this.reference = response.reference;
-      await this.loadList();
-    }
+    this.loadList();
+  }
 
-    loading.dismiss();
+  restoreCompletedItems() {
+    return this.restoringCompletedItems.run(() =>
+      this.completeItems(this.completedItems, false),
+    );
   }
 
   async recategorizeItems(
     items: ShoppingListItemSummary[],
     categoryTitle: string,
   ) {
-    if (!this.shoppingList) return;
+    if (!this.shoppingList()) return;
 
-    const loading = this.loadingService.start();
+    const reference = crypto.randomUUID();
+    this.reference = reference;
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.shoppingLists.updateShoppingListItems.mutate({
+    const response =
+      await this.serverActionsService.shoppingLists.updateShoppingListItems({
         shoppingListId: this.shoppingListId,
         items: items.map((item) => ({
           id: item.id,
           categoryTitle,
         })),
-      }),
-    );
+        reference,
+      });
     if (!response) return;
 
-    if (this.reference !== response.reference) {
-      this.reference = response.reference;
-      await this.loadList();
+    this.loadList();
+  }
+
+  async retitleItems(items: ShoppingListItemSummary[], title: string) {
+    if (!this.shoppingList()) return;
+
+    const reference = crypto.randomUUID();
+    this.reference = reference;
+
+    const response =
+      await this.serverActionsService.shoppingLists.updateShoppingListItems({
+        shoppingListId: this.shoppingListId,
+        items: items.map((item) => ({
+          id: item.id,
+          title,
+        })),
+        reference,
+      });
+    if (!response) return;
+
+    this.loadList();
+  }
+
+  private async _createItemsInList(
+    items: ShoppingListItemSummary[],
+    destinationShoppingListId: string,
+  ) {
+    const rawItemsById = new Map(
+      (this.shoppingListItems() || []).map((item) => [item.id, item]),
+    );
+
+    return this.serverActionsService.shoppingLists.createShoppingListItems({
+      shoppingListId: destinationShoppingListId,
+      items: items.map((item) => ({
+        title: item.title,
+        recipeId: item.recipeId,
+        completed: item.completed,
+        categoryTitle: rawItemsById.get(item.id)?.categoryTitle || undefined,
+      })),
+    });
+  }
+
+  async copyItemsToList(
+    items: ShoppingListItemSummary[],
+    destinationShoppingListId: string,
+  ) {
+    if (!this.shoppingList()) return;
+    if (!items.length) return;
+
+    const destination = this.otherShoppingLists().find(
+      (shoppingList) => shoppingList.id === destinationShoppingListId,
+    );
+    if (!destination) return;
+
+    const createResponse = await this._createItemsInList(items, destination.id);
+    if (!createResponse) return;
+
+    const message = await this.translate
+      .get("pages.shoppingList.copiedToList", {
+        itemCount: items.length,
+        title: destination.title,
+      })
+      .toPromise();
+
+    const toast = await this.toastCtrl.create({
+      message,
+      duration: 5000,
+    });
+    toast.present();
+  }
+
+  async moveItemsToList(
+    items: ShoppingListItemSummary[],
+    destinationShoppingListId: string,
+  ) {
+    if (!this.shoppingList()) return;
+    if (!items.length) return;
+
+    const destination = this.otherShoppingLists().find(
+      (shoppingList) => shoppingList.id === destinationShoppingListId,
+    );
+    if (!destination) return;
+
+    const createResponse = await this._createItemsInList(items, destination.id);
+    if (!createResponse) return;
+
+    const reference = crypto.randomUUID();
+    this.reference = reference;
+
+    const deleteResponse =
+      await this.serverActionsService.shoppingLists.deleteShoppingListItems(
+        {
+          shoppingListId: this.shoppingListId,
+          ids: items.map((item) => item.id),
+          reference,
+        },
+        {
+          0: () => {},
+          500: () => {},
+        },
+      );
+
+    this.loadList();
+
+    if (!deleteResponse) {
+      const failureHeader = await this.translate
+        .get("pages.shoppingList.movedToListPartialFailure.header")
+        .toPromise();
+      const failureMessage = await this.translate
+        .get("pages.shoppingList.movedToListPartialFailure", {
+          title: destination.title,
+        })
+        .toPromise();
+      const okay = await this.translate.get("generic.okay").toPromise();
+
+      const failureAlert = await this.alertCtrl.create({
+        header: failureHeader,
+        message: failureMessage,
+        buttons: [okay],
+      });
+      failureAlert.present();
+      return;
     }
 
-    loading.dismiss();
+    const message = await this.translate
+      .get("pages.shoppingList.movedToList", {
+        itemCount: items.length,
+        title: destination.title,
+      })
+      .toPromise();
+
+    const toast = await this.toastCtrl.create({
+      message,
+      duration: 5000,
+    });
+    toast.present();
   }
 
   removeRecipe(recipeId: string) {
-    this.removeItems(this.itemsByRecipeId[recipeId]);
+    this.removeItemsConfirm(this.itemsByRecipeId[recipeId]);
   }
 
   async removeItemsConfirm(items: ShoppingListItemSummary[]) {
+    const confirmed = await this.confirmRemoveItems();
+    if (confirmed) await this.removeItems(items);
+  }
+
+  async removeCompletedItemsConfirm() {
+    const items = this.completedItems;
+    const confirmed = await this.confirmRemoveItems();
+    if (confirmed) {
+      await this.removingCompletedItems.run(() => this.removeItems(items));
+    }
+  }
+
+  private async confirmRemoveItems() {
     const header = await this.translate
       .get("pages.shoppingList.removeMultiple.header")
       .toPromise();
@@ -323,35 +536,32 @@ export class ShoppingListPage {
         },
         {
           text: del,
+          role: "destructive",
           cssClass: "alertDanger",
-          handler: () => {
-            this.removeItems(items);
-          },
         },
       ],
     });
-    alert.present();
+    await alert.present();
+    const { role } = await alert.onDidDismiss();
+    return role === "destructive";
   }
 
   async removeItems(items: ShoppingListItemSummary[]) {
-    if (!this.shoppingList) return;
+    if (!this.shoppingList()) return;
     if (!items.length) return;
 
-    const loading = this.loadingService.start();
+    const reference = crypto.randomUUID();
+    this.reference = reference;
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.shoppingLists.deleteShoppingListItems.mutate({
+    const response =
+      await this.serverActionsService.shoppingLists.deleteShoppingListItems({
         shoppingListId: this.shoppingListId,
         ids: items.map((el) => el.id),
-      }),
-    );
+        reference,
+      });
     if (!response) return;
 
-    if (this.reference !== response.reference) {
-      this.reference = response.reference;
-      await this.loadList();
-    }
-    loading.dismiss();
+    this.loadList();
 
     const message = await this.translate
       .get("pages.shoppingList.removed", { itemCount: items.length })
@@ -387,27 +597,30 @@ export class ShoppingListPage {
       recipeId: string | null;
     }[],
   ) {
-    if (!this.shoppingList) return;
+    if (!this.shoppingList()) return;
 
-    const loading = this.loadingService.start();
+    const sanitizedItems = items
+      .map((el) => ({
+        title: el.title.trim(),
+        completed: el.completed,
+        recipeId: el.recipeId,
+      }))
+      .filter((el) => el.title.length > 0);
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.shoppingLists.createShoppingListItems.mutate({
+    if (sanitizedItems.length === 0) return;
+
+    const reference = crypto.randomUUID();
+    this.reference = reference;
+
+    const response =
+      await this.serverActionsService.shoppingLists.createShoppingListItems({
         shoppingListId: this.shoppingListId,
-        items: items.map((el) => ({
-          title: el.title,
-          completed: el.completed,
-          recipeId: el.recipeId,
-        })),
-      }),
-    );
+        items: sanitizedItems,
+        reference,
+      });
     if (!response) return;
 
-    if (this.reference !== response.reference) {
-      this.reference = response.reference;
-      await this.loadList();
-    }
-    loading.dismiss();
+    this.loadList();
   }
 
   async newShoppingListItem(): Promise<void> {
@@ -426,15 +639,19 @@ export class ShoppingListPage {
   }
 
   async presentPopover(event: Event): Promise<void> {
-    if (!this.shoppingList) return;
+    const shoppingList = this.shoppingList();
+    if (!shoppingList) return;
 
     const popover = await this.popoverCtrl.create({
       component: ShoppingListPopoverPage,
       componentProps: {
         shoppingListId: this.shoppingListId,
-        shoppingList: this.shoppingList,
-        shoppingListItems: this.shoppingListItems,
-        isOwner: this.me?.id === this.shoppingList?.user.id,
+        shoppingList,
+        shoppingListItems: this.shoppingListItems(),
+        isOwner: this.me()?.id === shoppingList.user.id,
+        setReference: (reference: string) => {
+          this.reference = reference;
+        },
       },
       event,
     });
@@ -444,25 +661,24 @@ export class ShoppingListPage {
     if (!data) return;
     if (data.reference) this.reference = data.reference;
     if (data.doNotLoad) return;
+    if (data.reprocessOnly) {
+      const shoppingListItems = this.shoppingListItems();
+      if (shoppingListItems) {
+        this.processList(shoppingListItems, shoppingList.categoryOrder);
+      }
+      return;
+    }
 
-    const loading = this.loadingService.start();
-
-    this.loadList().finally(() => {
-      loading.dismiss();
-    });
+    this.loadList();
   }
 
-  openRecipe(id: string): void {
-    this.navCtrl.navigateForward(RouteMap.RecipePage.getPath(id));
+  openRecipe(id: string, event: MouseEvent): void {
+    this.utilService.openRecipe(this.navCtrl, id, event);
   }
 
   parseCategoryTitle(title: string) {
-    if (title.startsWith("::")) {
-      const i18nKey = title.substring(2);
-      const i18nStr = categoryTitlesToi18n[i18nKey];
-
-      return this.translate.instant(i18nStr);
-    }
+    const i18nKey = getShoppingListCategoryI18nKey(title);
+    if (i18nKey) return this.translate.instant(i18nKey);
 
     return title;
   }

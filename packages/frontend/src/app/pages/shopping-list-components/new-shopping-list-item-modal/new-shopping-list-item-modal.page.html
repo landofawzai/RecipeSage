@@ -4,13 +4,13 @@
 
     <ion-buttons slot="end">
       <ion-button (click)="cancel()">
-        <ion-icon name="close" slot="icon-only"></ion-icon>
+        <ion-icon name="close-outline" slot="icon-only"></ion-icon>
       </ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
 
-<ion-content class="ion-padding">
+<ion-content class="ion-padding grouped-content">
   <div>
     <ion-segment (ionChange)="inputTypeChanged($event)" value="items">
       <ion-segment-button value="items">
@@ -27,21 +27,18 @@
       @case ("items") {
         <div>
           <br />
-          @for (item of itemFields; track item) {
-            <ion-item>
-              <ion-input
-                label="{{ 'pages.newShoppingListItem.itemTitle' | translate }}"
-                labelPlacement="stacked"
-                [(ngModel)]="item.title"
-                (ngModelChange)="addOrRemoveTextFields()"
-                type="text"
-                value=""
-                autocapitalize="on"
-                autocorrect="on"
-                spellcheck="true"
-              ></ion-input>
-            </ion-item>
-          }
+          <text-area
+            label="{{ 'pages.newShoppingListItem.itemsLabel' | translate }}"
+            helperText="{{
+              'pages.newShoppingListItem.itemsHelper' | translate
+            }}"
+            [(ngModel)]="itemsText"
+            [rows]="5"
+            [autoGrow]="true"
+            autocapitalize="on"
+            autocorrect="on"
+            [spellcheck]="true"
+          ></text-area>
         </div>
       }
       @case ("recipe") {
@@ -49,7 +46,10 @@
           @if (!selectedRecipe) {
             <br />
           }
-          <select-recipe [(selectedRecipe)]="selectedRecipe"></select-recipe>
+          <select-recipe
+            [(selectedRecipe)]="selectedRecipe"
+            [includeAllFriends]="includeAllFriends"
+          ></select-recipe>
           @if (selectedRecipe) {
             <select-ingredients
               [ingredients]="selectedRecipe.ingredients"
@@ -64,7 +64,7 @@
 
 <ion-footer class="ion-padding">
   <ion-button expand="block" (click)="save()" [disabled]="!isFormValid()">
-    <ion-icon name="list" slot="start"></ion-icon>
+    <ion-icon name="list-outline" slot="start"></ion-icon>
     <ion-label> {{ "pages.newShoppingListItem.add" | translate }} </ion-label>
   </ion-button>
 </ion-footer>

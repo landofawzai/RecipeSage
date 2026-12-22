@@ -5,26 +5,45 @@ import {
   createOrRetrieveCustomerId,
   createPYOSession,
 } from "@recipesage/util/server/capabilities";
+import { config, Environment } from "@recipesage/util/server/general";
+
+const ALLOWED_REDIRECT_HOSTNAME = "recipesage.com";
+
+const isAllowedRedirectUrl = (value: string) => {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+
+  return (
+    url.protocol === "https:" &&
+    (url.hostname === ALLOWED_REDIRECT_HOSTNAME ||
+      url.hostname.endsWith(`.${ALLOWED_REDIRECT_HOSTNAME}`))
+  );
+};
 
 export const createStripeCheckoutSession = publicProcedure
   .input(
     z.object({
-      frequency: z.enum(["monthly", "yearly", "single"]).optional(), // Backwards compat - field marked as optional
-      isRecurring: z.boolean().optional(), // Backwards compat - field still included, can be removed
+      frequency: z.enum(["monthly", "yearly", "single"]),
       amount: z.number().min(0).max(1000000),
       successUrl: z.string(),
       cancelUrl: z.string(),
+      currency: z.string().default("usd"),
+    }),
+  )
+  .output(
+    z.object({
+      id: z.string(),
+      url: z.string().nullable(),
     }),
   )
   .mutation(async ({ ctx, input }) => {
     const session = ctx.session;
-    let frequency = input.frequency;
-    // Backwards compat
-    if (!frequency) {
-      frequency = input.isRecurring ? "monthly" : "single";
-    }
 
-    if (process.env.NODE_ENV === "selfhost") {
+    if (config.environment === Environment.Selfhost) {
       throw new TRPCError({
         code: "INTERNAL_SERVER_ERROR",
         message: "Selfhost cannot use payments",
@@ -32,8 +51,8 @@ export const createStripeCheckoutSession = publicProcedure
     }
 
     if (
-      process.env.NODE_ENV !== "development" &&
-      !input.successUrl.match(/https:\/\/(.*\.)?recipesage\.com(\/.*)?$/)
+      config.environment !== Environment.Development &&
+      !isAllowedRedirectUrl(input.successUrl)
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -42,8 +61,8 @@ export const createStripeCheckoutSession = publicProcedure
     }
 
     if (
-      process.env.NODE_ENV !== "development" &&
-      !input.cancelUrl.match(/https:\/\/(.*\.)?recipesage\.com(\/.*)?$/)
+      config.environment !== Environment.Development &&
+      !isAllowedRedirectUrl(input.cancelUrl)
     ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -76,11 +95,12 @@ export const createStripeCheckoutSession = publicProcedure
     }
 
     const stripeSession = await createPYOSession({
-      frequency,
+      frequency: input.frequency,
       stripeCustomerId,
       amount: input.amount,
       successUrl: input.successUrl,
       cancelUrl: input.cancelUrl,
+      currency: input.currency,
     });
 
     return {

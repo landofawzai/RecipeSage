@@ -1,15 +1,53 @@
-import { Input, Component, inject } from "@angular/core";
-import { ModalController } from "@ionic/angular";
-import { CookingToolbarService } from "~/services/cooking-toolbar.service";
+import {
+  Input,
+  Component,
+  inject,
+  ChangeDetectionStrategy,
+} from "@angular/core";
+import { ModalController, type CheckboxCustomEvent } from "@ionic/angular";
+import { CookingToolbarService } from "../../../services/cooking-toolbar.service";
 import type { MealPlanItemSummary } from "@recipesage/prisma";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
+import {
+  IonHeader,
+  IonToolbar,
+  IonTitle,
+  IonButtons,
+  IonButton,
+  IonIcon,
+  IonContent,
+  IonItem,
+  IonLabel,
+  IonList,
+  IonItemGroup,
+  IonCheckbox,
+  IonFooter,
+} from "@ionic/angular";
+import { closeOutline, pinOutline } from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "page-meal-plan-bulk-pin-modal",
   templateUrl: "meal-plan-bulk-pin-modal.page.html",
   styleUrls: ["meal-plan-bulk-pin-modal.page.scss"],
-  imports: [...SHARED_UI_IMPORTS],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    IonHeader,
+    IonToolbar,
+    IonTitle,
+    IonButtons,
+    IonButton,
+    IonIcon,
+    IonContent,
+    IonItem,
+    IonLabel,
+    IonList,
+    IonItemGroup,
+    IonCheckbox,
+    IonFooter,
+  ],
 })
 export class MealPlanBulkPinModalPage {
   private modalCtrl = inject(ModalController);
@@ -24,6 +62,7 @@ export class MealPlanBulkPinModalPage {
   recipeIdSelectionMap: Record<string, boolean> = {};
 
   constructor() {
+    addIcons({ closeOutline, pinOutline });
     setTimeout(() => {
       this.selectAllRecipes();
     });
@@ -61,8 +100,8 @@ export class MealPlanBulkPinModalPage {
     });
   }
 
-  checkboxChanged(event: any, recipeId: string) {
-    this.recipeIdSelectionMap[recipeId] = event.detail.value;
+  checkboxChanged(event: CheckboxCustomEvent, recipeId: string) {
+    this.recipeIdSelectionMap[recipeId] = event.detail.checked;
   }
 
   close(args?: any) {

@@ -1,17 +1,18 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import type { JobSummary } from "@recipesage/prisma";
-import { type JobMeta } from "@recipesage/prisma";
+import type { ImportJobSummary } from "@recipesage/prisma";
+
 import type { StandardizedRecipeImportEntry } from "../../../../db/index";
 import { importJobFinishCommon } from "../../../index";
 import { userHasCapability } from "../../../../capabilities/index";
 import { cleanLabelTitle, Capabilities } from "@recipesage/util/shared";
 import { downloadS3ToTemp } from "./shared/s3Download";
-import { readdir, readFile, mkdtempDisposable, stat } from "fs/promises";
-import extract from "extract-zip";
+import { buildFileNameIndex } from "./shared/buildFileNameIndex";
+import { readFile, mkdtempDisposable, stat } from "fs/promises";
+import { safeExtractZip, ZipMalformedError } from "../../../safeExtractZip";
 import xmljs from "xml-js";
 import path from "path";
-import type { JobQueueItem } from "../../JobQueueItem";
+import type { StandardJobQueueItem } from "../../JobQueueItem";
 import { ImportBadFormatError } from "../../../jobs/jobErrors";
 import { debounceJobUpdateProgress } from "../../../jobs/updateJobProgress";
 import { IMPORT_JOB_STEP_COUNT } from "../processImportJob";
@@ -32,37 +33,11 @@ function fetchDeepProp(base: any, propName: string): any[] {
   return arrayifyAssociation(raw);
 }
 
-async function findFilesByRegex(
-  dirPath: string,
-  regex: RegExp,
-): Promise<string[]> {
-  const results: string[] = [];
-
-  try {
-    const entries = await readdir(dirPath, { withFileTypes: true });
-
-    for (const entry of entries) {
-      const fullPath = path.join(dirPath, entry.name);
-
-      if (entry.isDirectory()) {
-        const subResults = await findFilesByRegex(fullPath, regex);
-        results.push(...subResults);
-      } else if (entry.isFile() && regex.test(entry.name)) {
-        results.push(fullPath);
-      }
-    }
-  } catch (_e) {
-    // Ignore errors reading directory
-  }
-
-  return results;
-}
-
 export async function fdxzImportJobHandler(
-  job: JobSummary,
-  queueItem: JobQueueItem,
+  job: ImportJobSummary,
+  queueItem: StandardJobQueueItem,
 ): Promise<void> {
-  const jobMeta = job.meta as JobMeta;
+  const jobMeta = job.meta;
   const importLabels = jobMeta.importLabels || [];
 
   if (!queueItem.storageKey) {
@@ -78,20 +53,22 @@ export async function fdxzImportJobHandler(
   const tempExtractPath = extractDir.path;
 
   try {
-    await extract(downloaded.filePath, { dir: tempExtractPath });
+    await safeExtractZip(downloaded.filePath, tempExtractPath);
 
-    // Was compressed, therefore was likely FDXZ
     xmlPath = path.join(tempExtractPath, "Data.xml");
     extractPath = tempExtractPath;
-  } catch (e: any) {
-    if (e.message === "end of central directory record signature not found") {
-      // Was not compressed - likely just FDX instead of FDXZ
+  } catch (e) {
+    if (e instanceof ZipMalformedError) {
       xmlPath = downloaded.filePath;
       extractPath = undefined;
     } else {
       throw e;
     }
   }
+
+  const fileNameIndex = extractPath
+    ? await buildFileNameIndex(extractPath)
+    : new Map<string, string[]>();
 
   let xml = await readFile(xmlPath, "utf8");
   let data;
@@ -100,7 +77,7 @@ export async function fdxzImportJobHandler(
     data = JSON.parse(xmljs.xml2json(xml, { compact: true, spaces: 4 }));
   } catch (err: any) {
     if (err.message?.toLowerCase().includes("invalid attribute name")) {
-      xml = xml.replace(/<RecipeNutrition.*\/>/g, "");
+      xml = xml.replace(/<RecipeNutrition[^>]*\/>/g, "");
       try {
         data = JSON.parse(xmljs.xml2json(xml, { compact: true, spaces: 4 }));
       } catch (_err2) {
@@ -209,12 +186,10 @@ export async function fdxzImportJobHandler(
       if (imageRef._text) {
         images.push(Buffer.from(imageRef._text, "base64"));
       } else if (imageRef._attributes?.FileName && extractPath) {
-        const fileNameRegex = imageRef._attributes.FileName;
+        const fileName = imageRef._attributes.FileName;
         try {
-          const possibleImageFiles = await findFilesByRegex(
-            extractPath,
-            new RegExp(`(${fileNameRegex})$`, "i"),
-          );
+          const possibleImageFiles =
+            fileNameIndex.get(fileName.toLowerCase()) || [];
           if (possibleImageFiles.length > 0) {
             try {
               await stat(possibleImageFiles[0]);
@@ -239,7 +214,7 @@ export async function fdxzImportJobHandler(
 
     standardizedRecipeImportInput.push({
       recipe: {
-        title: attrs.Name || "Untitled",
+        title: attrs.Name || "",
         description,
         notes: notes.filter((n) => n).join("\r\n\r\n"),
         ingredients,

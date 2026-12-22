@@ -15,7 +15,8 @@
         "tsConfig": "packages/util/server/tsconfig.lib.json",
         "declaration": true,
         "assets": [],
-        "platform": "node"
+        "platform": "node",
+        "external": ["yauzl-promise"]
       },
       "configurations": {
         "development": {
@@ -35,12 +36,6 @@
           "tsc --project tsconfig.spec.json --noEmit"
         ],
         "parallel": true
-      }
-    },
-    "lint": {
-      "executor": "@nx/eslint:lint",
-      "options": {
-        "maxWarnings": 0
       }
     }
   }

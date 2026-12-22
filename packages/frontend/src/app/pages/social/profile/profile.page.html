@@ -1,4 +1,4 @@
-<ion-header>
+<ion-header [translucent]="true">
   <ion-toolbar color="nav">
     <ion-buttons slot="start">
       @if (!isLoggedIn()) {
@@ -10,18 +10,34 @@
     </ion-buttons>
 
     <ion-title>
-      {{ "pages.profile.title" | translate: { name: profile?.name } }}
+      {{
+        "pages.profile.title"
+          | translate: { name: $safeNavigationMigration(profile?.name) }
+      }}
     </ion-title>
+
+    @if (isLoggedIn() && profile && !isMyProfile()) {
+      <ion-buttons slot="end">
+        <ion-button (click)="presentPopover($event)">
+          <ion-icon name="options-outline" slot="icon-only"></ion-icon>
+        </ion-button>
+      </ion-buttons>
+    }
   </ion-toolbar>
 </ion-header>
 
 <ion-content>
-  <ion-refresher slot="fixed" (ionRefresh)="refresh($event)">
-    <ion-refresher-content></ion-refresher-content>
-  </ion-refresher>
+  @if (!profile) {
+    <null-state loading>
+      <ion-spinner virtualSlot="header"></ion-spinner>
+      <ion-label virtualSlot="body">
+        <p>{{ "pages.profile.loading" | translate }}</p>
+      </ion-label>
+    </null-state>
+  }
 
   @if (profile) {
-    <div>
+    <div class="page-wrapper">
       <br />
       @if (isSelfHost) {
         <selfhost-warning-item></selfhost-warning-item>
@@ -39,7 +55,13 @@
             slot="start"
             (click)="openImageViewer()"
           >
-            <img src="{{ profile.profileImages.at(0)?.location }}" />
+            <img
+              src="{{
+                $safeNavigationMigration(
+                  profile.profileImages.at(0)?.image?.location
+                ) | resolveStorageLocation
+              }}"
+            />
           </ion-thumbnail>
         }
         <div class="profile-details">
@@ -50,12 +72,22 @@
             <h5 class="handle">&commat;{{ profile.handle }}</h5>
           </ion-item>
           <div class="profile-icon-buttons">
-            <ion-item lines="none" (click)="shareProfile()" button>
-              <ion-icon name="share-social"></ion-icon>
+            <ion-item
+              lines="none"
+              (click)="shareProfile()"
+              button
+              [detail]="false"
+            >
+              <ion-icon name="share-social-outline"></ion-icon>
             </ion-item>
-            @if (isLoggedIn() && !profile.isMe) {
-              <ion-item lines="none" (click)="sendMessage()" button>
-                <ion-icon name="mail"></ion-icon>
+            @if (isLoggedIn() && !isMyProfile() && !isBlockedByMe) {
+              <ion-item
+                lines="none"
+                (click)="sendMessage()"
+                button
+                [detail]="false"
+              >
+                <ion-icon name="mail-outline"></ion-icon>
               </ion-item>
             }
           </div>
@@ -63,20 +95,20 @@
       </div>
       <br />
       <ion-item lines="none">
-        <ion-icon name="key" slot="start"></ion-icon>
+        <ion-icon name="key-outline" slot="start"></ion-icon>
         <ion-label class="ion-text-wrap">
           {{ "pages.profile.pinned" | translate }}
         </ion-label>
       </ion-item>
-      @if (profile.profileItems.length) {
+      @if (profileItems.length) {
         <ion-list>
-          @for (item of profile.profileItems; track item) {
+          @for (item of profileItems; track item) {
             <div>
               @if (item.type === "all-recipes") {
                 <ion-item button (click)="open(item)">
                   <ion-icon
                     class="item-icon"
-                    name="folder"
+                    name="folder-outline"
                     slot="start"
                   ></ion-icon>
                   <ion-label class="ion-text-wrap">{{ item.title }}</ion-label>
@@ -85,9 +117,15 @@
               }
               @if (item.type === "recipe") {
                 <ion-item button (click)="open(item)">
-                  @if (item?.recipe?.images?.length) {
+                  @if (item?.recipe?.recipeImages?.length) {
                     <ion-avatar slot="start">
-                      <img [src]="item.recipe.images?.at(0)?.location" />
+                      <img
+                        [src]="
+                          $safeNavigationMigration(
+                            item.recipe?.recipeImages?.at(0)?.image?.location
+                          ) | resolveStorageLocation
+                        "
+                      />
                     </ion-avatar>
                   }
                   <ion-label class="ion-text-wrap">{{ item.title }}</ion-label>
@@ -98,7 +136,7 @@
                 <ion-item button (click)="open(item)">
                   <ion-icon
                     class="item-icon"
-                    name="pricetag"
+                    name="pricetag-outline"
                     slot="start"
                   ></ion-icon>
                   <ion-label class="ion-text-wrap">{{ item.title }}</ion-label>
@@ -109,10 +147,10 @@
           }
         </ion-list>
       }
-      @if (!profile.profileItems.length) {
+      @if (!profileItems.length) {
         <null-state>
           <ion-icon
-            name="bookmarks"
+            name="bookmarks-outline"
             class="big-icon"
             virtualSlot="header"
           ></ion-icon>
@@ -126,69 +164,147 @@
           </ion-label>
         </null-state>
       }
+      @if (enableDiscover && publishedRecipes.length) {
+        <br />
+        <ion-item lines="none">
+          <ion-icon name="compass-outline" slot="start"></ion-icon>
+          <ion-label class="ion-text-wrap">
+            {{ "pages.profile.publishedRecipes" | translate }}
+          </ion-label>
+        </ion-item>
+        <ion-list>
+          @for (publishedRecipe of publishedRecipes; track publishedRecipe.id) {
+            <ion-item button (click)="openDiscoverRecipe(publishedRecipe)">
+              @if (publishedRecipe.discoverRecipeImages.length) {
+                <ion-avatar slot="start">
+                  <img
+                    [src]="
+                      publishedRecipe.discoverRecipeImages[0].image.location
+                        | resolveStorageLocation
+                    "
+                    alt=""
+                  />
+                </ion-avatar>
+              }
+              <ion-label class="ion-text-wrap">
+                {{ publishedRecipe.title }}
+              </ion-label>
+            </ion-item>
+          }
+        </ion-list>
+      }
     </div>
   }
 </ion-content>
 
-@if (profile && !profile.isMe) {
-  <ion-footer>
+@if (profile && !isMyProfile()) {
+  <ion-footer class="ion-no-border">
     @if (isLoggedIn()) {
       <ion-toolbar class="ion-padding-horizontal">
-        @if (myProfile?.enableProfile) {
-          <div class="action-button-container">
-            @if (!profile.incomingFriendship && !profile.outgoingFriendship) {
-              <ion-button expand="block" (click)="addFriend()">
-                {{ "pages.profile.send" | translate }}
-              </ion-button>
-            }
-            @if (!profile.incomingFriendship && profile.outgoingFriendship) {
+        <div class="page-wrapper">
+          @if (isBlockedByMe) {
+            <div class="action-button-container">
               <ion-button
                 expand="block"
-                (click)="deleteFriend()"
-                color="danger"
+                (click)="unblock()"
+                [disabled]="unblocking.busy()"
               >
-                {{ "pages.profile.cancel" | translate }}
+                @if (unblocking.busy()) {
+                  <ion-spinner slot="start" name="crescent"></ion-spinner>
+                }
+                {{ "pages.profile.unblock" | translate }}
               </ion-button>
-            }
-            @if (profile.incomingFriendship && !profile.outgoingFriendship) {
-              <ion-button expand="block" (click)="addFriend()">
-                {{ "pages.profile.accept" | translate }}
+            </div>
+          }
+          @if (!isBlockedByMe && me()?.enableProfile) {
+            <div class="action-button-container">
+              @if (!incomingFriendship && !outgoingFriendship) {
+                <ion-button
+                  expand="block"
+                  (click)="addFriend()"
+                  [disabled]="addingFriend.busy() || deletingFriend.busy()"
+                >
+                  @if (addingFriend.busy()) {
+                    <ion-spinner name="crescent"></ion-spinner>
+                  } @else {
+                    {{ "pages.profile.send" | translate }}
+                  }
+                </ion-button>
+              }
+              @if (!incomingFriendship && outgoingFriendship) {
+                <ion-button
+                  expand="block"
+                  (click)="deleteFriend()"
+                  color="danger"
+                  [disabled]="addingFriend.busy() || deletingFriend.busy()"
+                >
+                  @if (deletingFriend.busy()) {
+                    <ion-spinner name="crescent"></ion-spinner>
+                  } @else {
+                    {{ "pages.profile.cancel" | translate }}
+                  }
+                </ion-button>
+              }
+              @if (incomingFriendship && !outgoingFriendship) {
+                <ion-button
+                  expand="block"
+                  (click)="addFriend()"
+                  [disabled]="addingFriend.busy() || deletingFriend.busy()"
+                >
+                  @if (addingFriend.busy()) {
+                    <ion-spinner name="crescent"></ion-spinner>
+                  } @else {
+                    {{ "pages.profile.accept" | translate }}
+                  }
+                </ion-button>
+              }
+              @if (incomingFriendship && !outgoingFriendship) {
+                <ion-button
+                  expand="block"
+                  (click)="deleteFriend()"
+                  color="danger"
+                  [disabled]="addingFriend.busy() || deletingFriend.busy()"
+                >
+                  @if (deletingFriend.busy()) {
+                    <ion-spinner name="crescent"></ion-spinner>
+                  } @else {
+                    {{ "pages.profile.decline" | translate }}
+                  }
+                </ion-button>
+              }
+              @if (incomingFriendship && outgoingFriendship) {
+                <ion-button
+                  expand="block"
+                  (click)="deleteFriend()"
+                  color="danger"
+                  [disabled]="addingFriend.busy() || deletingFriend.busy()"
+                >
+                  @if (deletingFriend.busy()) {
+                    <ion-spinner name="crescent"></ion-spinner>
+                  } @else {
+                    {{ "pages.profile.unfriend" | translate }}
+                  }
+                </ion-button>
+              }
+            </div>
+          }
+          @if (!isBlockedByMe && !me()?.enableProfile) {
+            <div class="action-button-container">
+              <ion-button expand="block" (click)="setupMyProfile()">
+                {{ "pages.profile.setup" | translate }}
               </ion-button>
-            }
-            @if (profile.incomingFriendship && !profile.outgoingFriendship) {
-              <ion-button
-                expand="block"
-                (click)="deleteFriend()"
-                color="danger"
-              >
-                {{ "pages.profile.decline" | translate }}
-              </ion-button>
-            }
-            @if (profile.incomingFriendship && profile.outgoingFriendship) {
-              <ion-button
-                expand="block"
-                (click)="deleteFriend()"
-                color="danger"
-              >
-                {{ "pages.profile.unfriend" | translate }}
-              </ion-button>
-            }
-          </div>
-        }
-        @if (!myProfile?.enableProfile) {
-          <div class="action-button-container">
-            <ion-button expand="block" (click)="setupMyProfile()">
-              {{ "pages.profile.setup" | translate }}
-            </ion-button>
-          </div>
-        }
+            </div>
+          }
+        </div>
       </ion-toolbar>
     }
     @if (!isLoggedIn()) {
       <ion-toolbar class="ion-padding-horizontal">
-        <ion-button expand="block" (click)="authAndAddFriend()">
-          {{ "pages.profile.login" | translate }}
-        </ion-button>
+        <div class="page-wrapper">
+          <ion-button expand="block" (click)="authAndAddFriend()">
+            {{ "pages.profile.login" | translate }}
+          </ion-button>
+        </div>
       </ion-toolbar>
     }
   </ion-footer>

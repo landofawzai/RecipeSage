@@ -1,5 +1,6 @@
 import {
   prisma,
+  PrintTokenResourceType,
   ShoppingListItemSummary,
   shoppingListSummaryWithItems,
 } from "@recipesage/prisma";
@@ -9,23 +10,35 @@ import {
   ShoppingListAccessLevel,
 } from "@recipesage/util/server/db";
 import { NotFoundError } from "../../errors";
-import { AuthenticationEnforcement, defineHandler } from "../../defineHandler";
+import { AuthenticationEnforcement } from "../../authenticationEnforcement";
+import { defineHandler } from "../../defineHandler";
 import {
+  formatDateUTC,
+  formatDateUTCLocalized,
+  getRequestLanguage,
   getShoppingListItemGroupTitles,
   translate,
 } from "@recipesage/util/server/general";
 import {
+  getLanguageDirection,
+  getShoppingListCategoryI18nKey,
   getShoppingListItemGroupings,
+  SHOPPING_LIST_CATEGORY_I18N,
   ShoppingListSortOptions,
 } from "@recipesage/util/shared";
 
 const schema = {
   query: z.object({
     version: z.string(),
+    printToken: z.string().optional(),
     groupCategories: z.string().optional(),
     groupSimilar: z.string().optional(),
     sortBy: z.enum(ShoppingListSortOptions).optional(),
     preferredLanguage: z.string().optional(),
+    today: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
   }),
   params: z.object({
     shoppingListId: z.string(),
@@ -36,6 +49,10 @@ export const printShoppingListHandler = defineHandler(
   {
     schema,
     authentication: AuthenticationEnforcement.Required,
+    printableResource: (params) => ({
+      resourceType: PrintTokenResourceType.SHOPPING_LIST,
+      resourceId: params.shoppingListId,
+    }),
   },
   async (req, res) => {
     const shoppingList = await prisma.shoppingList.findUnique({
@@ -56,72 +73,30 @@ export const printShoppingListHandler = defineHandler(
       );
     }
 
+    const language = getRequestLanguage(req);
+
     const itemSummaries = getShoppingListItemGroupTitles(
-      shoppingList.items,
+      shoppingList.items.filter((item) => !item.completed),
+      language,
     ) satisfies ShoppingListItemSummary[];
+    const uncategorizedTitle = await translate(
+      language,
+      SHOPPING_LIST_CATEGORY_I18N.uncategorized,
+    );
 
-    const languageHeader =
-      req.query.preferredLanguage || req.headers["accept-language"] || "en-us";
-    const categoryTitlesToi18n: Record<string, string> = {
-      uncategorized: await translate(
-        languageHeader,
-        "pages.shoppingList.category.uncategorized",
-      ),
-      produce: await translate(
-        languageHeader,
-        "pages.shoppingList.category.produce",
-      ),
-      dairy: await translate(
-        languageHeader,
-        "pages.shoppingList.category.dairy",
-      ),
-      meat: await translate(languageHeader, "pages.shoppingList.category.meat"),
-      bakery: await translate(
-        languageHeader,
-        "pages.shoppingList.category.bakery",
-      ),
-      grocery: await translate(
-        languageHeader,
-        "pages.shoppingList.category.grocery",
-      ),
-      liquor: await translate(
-        languageHeader,
-        "pages.shoppingList.category.liquor",
-      ),
-      seafood: await translate(
-        languageHeader,
-        "pages.shoppingList.category.seafood",
-      ),
-      nonfood: await translate(
-        languageHeader,
-        "pages.shoppingList.category.nonfood",
-      ),
-      frozen: await translate(
-        languageHeader,
-        "pages.shoppingList.category.frozen",
-      ),
-      canned: await translate(
-        languageHeader,
-        "pages.shoppingList.category.canned",
-      ),
-      beverages: await translate(
-        languageHeader,
-        "pages.shoppingList.category.beverages",
-      ),
-    };
-
-    const itemSummariesTranslated = itemSummaries.map((el) => {
-      const categoryTitle = el.categoryTitle || "::uncategorized";
-      if (categoryTitle.startsWith("::")) {
-        const translatedTitle =
-          categoryTitlesToi18n[categoryTitle.substring(2)];
+    const itemSummariesTranslated = await Promise.all(
+      itemSummaries.map(async (el) => {
+        const categoryI18nKey = getShoppingListCategoryI18nKey(
+          el.categoryTitle,
+        );
         return {
           ...el,
-          categoryTitle: translatedTitle || categoryTitlesToi18n.uncategorized,
+          categoryTitle: categoryI18nKey
+            ? await translate(language, categoryI18nKey)
+            : el.categoryTitle,
         };
-      }
-      return el;
-    });
+      }),
+    );
 
     const {
       items,
@@ -133,7 +108,7 @@ export const printShoppingListHandler = defineHandler(
     } = getShoppingListItemGroupings(
       itemSummariesTranslated,
       req.query.sortBy || ShoppingListSortOptions.TitleDesc,
-      categoryTitlesToi18n.uncategorized,
+      uncategorizedTitle,
       shoppingList.categoryOrder,
     );
 
@@ -145,7 +120,14 @@ export const printShoppingListHandler = defineHandler(
       itemsByGroupTitle,
       itemsByCategoryTitle,
       groupsByCategoryTitle,
-      date: new Date().toDateString(),
+      printedOn: await translate(language, "generic.printedOn", {
+        date: formatDateUTCLocalized(
+          req.query.today || formatDateUTC(new Date()),
+          language,
+        ),
+      }),
+      language,
+      direction: getLanguageDirection(language),
       modifiers: {
         groupCategories: req.query.groupCategories === "true",
         groupSimilar: req.query.groupSimilar === "true",

@@ -5,33 +5,44 @@ import {
   Output,
   type AfterViewInit,
   inject,
+  ChangeDetectionStrategy,
 } from "@angular/core";
 import { TranslateService } from "@ngx-translate/core";
 
-import { LoadingService } from "../../services/loading.service";
 import { MessagingService } from "../../services/messaging.service";
 import { ToastController, ModalController } from "@ionic/angular";
 import { UtilService } from "../../services/util.service";
-import { UserService } from "../../services/user.service";
-import { TRPCService } from "../../services/trpc.service";
+import { ServerActionsService } from "../../services/server-actions.service";
 import type { UserPublic } from "@recipesage/prisma";
 import { SHARED_UI_IMPORTS } from "../../providers/shared-ui.provider";
 import { SelectUserComponent } from "../select-user/select-user.component";
+import { IonChip, IonIcon, IonLabel } from "@ionic/angular";
+import { trashOutline } from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "select-collaborators",
   templateUrl: "select-collaborators.component.html",
   styleUrls: ["./select-collaborators.component.scss"],
-  imports: [...SHARED_UI_IMPORTS, SelectUserComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    SelectUserComponent,
+    IonChip,
+    IonIcon,
+    IonLabel,
+  ],
 })
 export class SelectCollaboratorsComponent implements AfterViewInit {
+  constructor() {
+    addIcons({ trashOutline });
+  }
+
   toastCtrl = inject(ToastController);
   modalCtrl = inject(ModalController);
-  userService = inject(UserService);
-  trpcService = inject(TRPCService);
+  serverActionsService = inject(ServerActionsService);
   utilService = inject(UtilService);
-  loadingService = inject(LoadingService);
   messagingService = inject(MessagingService);
   translate = inject(TranslateService);
 
@@ -47,11 +58,10 @@ export class SelectCollaboratorsComponent implements AfterViewInit {
   async loadUserProfiles() {
     if (!this.selectedCollaboratorIds.length) return;
 
-    const userProfiles = await this.trpcService.handle(
-      this.trpcService.trpc.users.getUserProfilesById.query({
+    const userProfiles =
+      await this.serverActionsService.users.getUserProfilesById({
         ids: this.selectedCollaboratorIds,
-      }),
-    );
+      });
 
     if (!userProfiles) return;
     for (const userProfile of userProfiles) {
@@ -59,7 +69,10 @@ export class SelectCollaboratorsComponent implements AfterViewInit {
     }
   }
 
-  async addCollaborator(userProfile: UserPublic) {
+  async addCollaborator(userProfile: UserPublic | undefined) {
+    if (!userProfile) return;
+    if (this.selectedCollaboratorIds.includes(userProfile.id)) return;
+
     this.userProfilesById.set(userProfile.id, userProfile);
     this.selectedCollaboratorIds.push(userProfile.id);
     this.selectedCollaboratorIdsChanged.emit(this.selectedCollaboratorIds);

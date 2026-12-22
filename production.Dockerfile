@@ -1,4 +1,4 @@
-FROM node:24.13-alpine
+FROM node:26.15-alpine
 
 WORKDIR /app
 
@@ -11,12 +11,25 @@ RUN apk add --no-cache mdbtools mdbtools-utils
 # pdftotext
 RUN apk add --no-cache poppler-utils
 
+# pandoc (rtf/odt/docx text extraction)
+RUN apk add --no-cache pandoc
+
+# heif-convert (heic/heif decoding, which sharp's prebuilt libvips cannot do)
+RUN apk add --no-cache libheif-tools
+
 # dev watch script
 RUN apk add --no-cache inotify-tools
 
-COPY package-lock.json package-lock.json
+RUN apk add --no-cache curl
+COPY scripts/download-fonts.sh scripts/fonts.sha256 scripts/
+RUN sh scripts/download-fonts.sh fonts
+
+COPY .npmrc .npmrc
+COPY pnpm-lock.yaml pnpm-lock.yaml
 COPY package.json package.json
-RUN npm ci
+
+RUN npm install -g corepack@0.37.0 && corepack enable && corepack install
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 
 COPY .prettierignore .prettierignore
 COPY .prettierrc.json .prettierrc.json
@@ -26,12 +39,12 @@ COPY nx.json nx.json
 COPY prisma.config.ts prisma.config.ts
 COPY packages packages
 COPY scripts scripts
-COPY fonts fonts
+COPY LICENSE.md LICENSE.md
 
 # Prisma must be regenerated since schema is not present during install stage
-RUN npx prisma generate
+RUN pnpm exec prisma generate
 
-RUN npx nx run-many -t build -p backend,queue-worker --parallel=6
+RUN pnpm exec nx run-many -t build -p backend,queue-worker,cli --parallel=3
 
 ARG VERSION
 ENV VERSION=$VERSION

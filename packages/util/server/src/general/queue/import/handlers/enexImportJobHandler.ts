@@ -1,23 +1,142 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+import type { ImportJobSummary } from "@recipesage/prisma";
 
-import type { JobSummary } from "@recipesage/prisma";
-import { type JobMeta } from "@recipesage/prisma";
 import type { StandardizedRecipeImportEntry } from "../../../../db/index";
 import { importJobFinishCommon } from "../../../index";
-import { textToRecipe, TextToRecipeInputType } from "../../../../ml/index";
+import { deletePathsSilent } from "../../../deletePathsSilent";
+import {
+  OCR_MIN_VALID_TEXT,
+  ocrImagesToRecipe,
+  pdfToRecipe,
+  textToRecipe,
+  TextToRecipeInputType,
+} from "../../../../ml/index";
 import { cleanLabelTitle } from "@recipesage/util/shared";
 import { downloadS3ToTemp } from "./shared/s3Download";
-import { readFile } from "fs/promises";
+import {
+  buildUnstructuredRecipeEntry,
+  getUnformattedImportLabel,
+} from "./shared/unstructuredRecipeEntry";
+import { copyStringWithoutParentReference } from "./shared/copyStringWithoutParentReference";
+import {
+  countNoteChunks,
+  elementText,
+  extractText,
+  findChild,
+  findChildren,
+  type NoteChunk,
+  normalizeRecipeText,
+  streamNoteChunks,
+  type XmlElement,
+} from "./shared/enexParsing";
 import xmljs from "xml-js";
-import type { JobQueueItem } from "../../JobQueueItem";
+import { mkdtempDisposable } from "fs/promises";
+import type { StandardJobQueueItem } from "../../JobQueueItem";
 import { debounceJobUpdateProgress } from "../../../jobs/updateJobProgress";
 import { IMPORT_JOB_STEP_COUNT } from "../processImportJob";
+import { ImportTooManyRecipesError } from "../../../jobs/jobErrors";
+import * as Sentry from "@sentry/node";
+
+const CONCURRENT_NOTE_PROCESSING = 4;
+const MAX_COUNT_LIMIT = 500;
+const MAX_OCR_IMAGES = 3;
+
+interface ProcessedNote {
+  entry: StandardizedRecipeImportEntry;
+  failedToStructure: boolean;
+}
+
+const processNote = async (args: {
+  noteChunk: NoteChunk;
+  importLabels: string[];
+  unformattedLabel: string;
+  jobId: string;
+}): Promise<ProcessedNote | undefined> => {
+  const { noteChunk, importLabels, unformattedLabel, jobId } = args;
+
+  const parsedNote = xmljs.xml2js(noteChunk.xml, {
+    compact: false,
+  }) as XmlElement;
+  const note = findChild(parsedNote, "note");
+  if (!note) return;
+
+  const cdataText = elementText(findChild(note, "content"));
+  let recipeText = "";
+  if (cdataText) {
+    const parsedCdata = xmljs.xml2js(cdataText, {
+      compact: false,
+    }) as XmlElement;
+    const enNote = findChild(parsedCdata, "en-note");
+    recipeText = normalizeRecipeText(extractText(enNote));
+  }
+
+  const { pdfPaths, imagePaths } = noteChunk;
+
+  const titleText = copyStringWithoutParentReference(
+    elementText(findChild(note, "title")).trim(),
+  );
+  if (!titleText && !recipeText && !pdfPaths.length && !imagePaths.length) {
+    return;
+  }
+
+  let recipe: StandardizedRecipeImportEntry | undefined;
+  try {
+    if (recipeText.length > OCR_MIN_VALID_TEXT) {
+      recipe = await textToRecipe(recipeText, TextToRecipeInputType.Document);
+    } else if (pdfPaths.length > 0) {
+      recipe = await pdfToRecipe(pdfPaths[0]);
+    } else if (imagePaths.length > 0) {
+      recipe = await ocrImagesToRecipe(imagePaths.slice(0, MAX_OCR_IMAGES));
+    }
+  } catch (e) {
+    Sentry.captureException(e, {
+      extra: {
+        jobId,
+      },
+    });
+  }
+
+  const failedToStructure = !recipe;
+  if (!recipe) {
+    recipe = buildUnstructuredRecipeEntry({
+      title: "",
+      notes: copyStringWithoutParentReference(recipeText),
+      labels: [],
+      images: [],
+    });
+  }
+
+  if (titleText) recipe.recipe.title = titleText;
+
+  const noteAttributes = findChild(note, "note-attributes");
+  if (noteAttributes) {
+    const sourceUrl = elementText(
+      findChild(noteAttributes, "source-url"),
+    ).trim();
+    if (sourceUrl)
+      recipe.recipe.url = copyStringWithoutParentReference(sourceUrl);
+    const author = elementText(findChild(noteAttributes, "author")).trim();
+    if (author && !recipe.recipe.source)
+      recipe.recipe.source = copyStringWithoutParentReference(author);
+  }
+
+  const labels = findChildren(note, "tag")
+    .map((t) =>
+      copyStringWithoutParentReference(cleanLabelTitle(elementText(t))),
+    )
+    .filter((l) => l.length);
+  recipe.labels.push(...labels, ...importLabels);
+  if (failedToStructure) recipe.labels.push(unformattedLabel);
+
+  recipe.images.push(...imagePaths);
+
+  return { entry: recipe, failedToStructure };
+};
 
 export async function enexImportJobHandler(
-  job: JobSummary,
-  queueItem: JobQueueItem,
+  job: ImportJobSummary,
+  queueItem: StandardJobQueueItem,
 ): Promise<void> {
-  const jobMeta = job.meta as JobMeta;
+  const jobMeta = job.meta;
   const importLabels = jobMeta.importLabels || [];
 
   if (!queueItem.storageKey) {
@@ -25,53 +144,12 @@ export async function enexImportJobHandler(
   }
 
   await using downloaded = await downloadS3ToTemp(queueItem.storageKey);
+  await using tempDir = await mkdtempDisposable("/tmp/");
 
-  const xml = await readFile(downloaded.filePath, "utf8");
-  const data = JSON.parse(xmljs.xml2json(xml, { compact: true, spaces: 4 }));
-
-  const grabFieldText = (field: any) => {
-    if (!field) return "";
-    if (field.li && Array.isArray(field.li)) {
-      return field.li.map((item: any) => item._text).join("\n");
-    }
-
-    return field._text || "";
-  };
-
-  const grabLabelTitles = (field: any) => {
-    if (!field) return [];
-    if (field._text) return [cleanLabelTitle(field._text)];
-    if (Array.isArray(field) && field.length)
-      return field.map((item) => cleanLabelTitle(item._text));
-
-    return [];
-  };
-
-  const grabImageBuffers = (field: any) => {
-    if (!field) return [];
-    if (field._text) return [Buffer.from(field._text, "base64")];
-    if (field.data?._text) return [Buffer.from(field.data._text, "base64")];
-    if (Array.isArray(field) && field.length)
-      return field
-        .map((item) => item._text || item.data?._text)
-        .filter((item) => item)
-        .map((item) => Buffer.from(item, "base64"));
-
-    return [];
-  };
-
-  const recursiveGrabText = (field: any) => {
-    let text = field?._text || "";
-
-    if (typeof field === "object" && !Array.isArray(field)) {
-      for (const key of Object.keys(field)) {
-        if (!(key in field)) continue;
-        const childText = recursiveGrabText(field[key]);
-        text += `\n${childText}`;
-      }
-    }
-    return text;
-  };
+  const totalCount = await countNoteChunks(downloaded.filePath);
+  if (totalCount > MAX_COUNT_LIMIT) {
+    throw new ImportTooManyRecipesError();
+  }
 
   const standardizedRecipeImportInput: StandardizedRecipeImportEntry[] = [];
 
@@ -80,66 +158,73 @@ export async function enexImportJobHandler(
     userId: job.userId,
   });
 
-  // We want to support both single-note evernote files as well as multi-note
-  const entries = Array.isArray(data["en-export"].note)
-    ? data["en-export"].note
-    : [data["en-export"].note];
-  const totalCount = entries.length;
-  let processedCount = 0;
-  for (const enexRecipe of entries) {
-    if (!enexRecipe.content._cdata) continue;
+  const unformattedLabel = await getUnformattedImportLabel(jobMeta.language);
 
-    let recipeText = "";
-    const cdata = JSON.parse(
-      xmljs.xml2json(enexRecipe.content._cdata, {
-        compact: true,
-        spaces: 4,
+  let processedCount = 0;
+  let partialCount = 0;
+  let failedCount = 0;
+  let batch: NoteChunk[] = [];
+
+  const flushBatch = async () => {
+    if (!batch.length) return;
+    const results = await Promise.all(
+      batch.map(async (noteChunk) => {
+        let result: ProcessedNote | undefined;
+        try {
+          result = await processNote({
+            noteChunk,
+            importLabels,
+            unformattedLabel,
+            jobId: job.id,
+          });
+        } catch (e) {
+          Sentry.captureException(e, {
+            extra: {
+              jobId: job.id,
+            },
+          });
+          failedCount++;
+        }
+        await deletePathsSilent(
+          result
+            ? noteChunk.pdfPaths
+            : [...noteChunk.pdfPaths, ...noteChunk.imagePaths],
+        );
+        return result;
       }),
     );
-
-    if (Array.isArray(cdata["en-note"].div)) {
-      for (const element of cdata["en-note"].div) {
-        recipeText += `\n${recursiveGrabText(element)}`;
-      }
-    } else if (typeof cdata["en-note"].div === "object") {
-      recipeText += `\n${recursiveGrabText(cdata["en-note"].div)}`;
+    for (const result of results) {
+      if (!result) continue;
+      standardizedRecipeImportInput.push(result.entry);
+      if (result.failedToStructure) partialCount++;
     }
-
-    recipeText = recipeText
-      .split("\n")
-      .filter((el) => el?.trim())
-      .join("\n");
-
-    if (!recipeText.trim().length) continue;
-
-    const recipe = await textToRecipe(
-      recipeText,
-      TextToRecipeInputType.Document,
-    );
-    if (!recipe) {
-      continue;
-    }
-
-    recipe.recipe.title = grabFieldText(enexRecipe.title);
-    recipe.recipe.folder = "main";
-    recipe.labels.push(...grabLabelTitles(enexRecipe.tag), ...importLabels);
-    recipe.images.push(...grabImageBuffers(enexRecipe.resource));
-
-    standardizedRecipeImportInput.push(recipe);
-
-    processedCount++;
+    processedCount += batch.length;
     onProgress({
       processedCount,
       totalCount,
       step: 1,
       totalStepCount: IMPORT_JOB_STEP_COUNT,
     });
+    batch = [];
+  };
+
+  for await (const noteChunk of streamNoteChunks(downloaded.filePath, {
+    resourceDirectory: tempDir.path,
+    onSkippedNote: () => failedCount++,
+  })) {
+    batch.push(noteChunk);
+    if (batch.length >= CONCURRENT_NOTE_PROCESSING) {
+      await flushBatch();
+    }
   }
+  await flushBatch();
 
   await importJobFinishCommon({
     job,
     userId: job.userId,
     standardizedRecipeImportInput,
-    importTempDirectory: undefined,
+    importTempDirectory: tempDir.path,
+    partialCount,
+    failedCount,
   });
 }

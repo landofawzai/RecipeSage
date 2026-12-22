@@ -1,3 +1,8 @@
+.page-wrapper {
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+}
+
 .error {
   color: var(--ion-color-danger);
 }
@@ -24,7 +29,7 @@ multi-image-upload {
 
   .profile-details {
     padding-top: 20px;
-    min-width: 400px;
+    min-width: min(400px, 100%);
 
     &.break {
       flex-basis: 100%;
@@ -64,4 +69,9 @@ multi-image-upload {
 .item-icon {
   width: 40px;
   margin-right: 16px;
+}
+
+ion-footer ion-toolbar {
+  --background: var(--ion-background-color);
+  --border-width: 0;
 }

@@ -1,0 +1,26 @@
+<div class="container">
+  <ion-icon name="timer-outline" class="timer-icon"></ion-icon>
+  <div class="item-container">
+    @for (timer of timerService.timers; track timer.id) {
+      <button
+        type="button"
+        class="item"
+        [ngClass]="{ finished: isFinished(timer) }"
+        (click)="openActions(timer)"
+      >
+        <span class="label" dir="auto">
+          <span class="label-text">{{ timer.label }}</span>
+        </span>
+        @if (isFinished(timer)) {
+          <span class="remaining">
+            {{ "components.timersToolbar.done" | translate }}
+          </span>
+        } @else {
+          <span class="remaining" dir="ltr">
+            {{ formatRemaining(timer) }}
+          </span>
+        }
+      </button>
+    }
+  </div>
+</div>

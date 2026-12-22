@@ -47,7 +47,8 @@ restore.sql
 .env
 nx-cloud.env
 kube/secrets.yml
-.angular
+**/.angular/*
+!packages/frontend/.angular/.gitkeep
 
 .nx/cache
 .nx/workspace-data
@@ -57,3 +58,18 @@ kube/secrets.yml
 vite.config.*.timestamp*
 vitest.config.*.timestamp*
 generated
+
+# Astro
+**/.astro/*
+!packages/www/.astro/.gitkeep
+
+# Nix
+.direnv
+
+.claude/worktrees
+.nx/polygraph
+.nx/self-healing
+
+.nx/migrate-runs
+
+/fonts

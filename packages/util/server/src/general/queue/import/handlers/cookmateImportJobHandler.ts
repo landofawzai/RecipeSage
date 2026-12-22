@@ -1,24 +1,28 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import type { JobSummary } from "@recipesage/prisma";
-import { type JobMeta } from "@recipesage/prisma";
+import type { ImportJobSummary } from "@recipesage/prisma";
+
 import type { StandardizedRecipeImportEntry } from "../../../../db/index";
 import { importJobFinishCommon } from "../../../index";
 import { cleanLabelTitle } from "@recipesage/util/shared";
 import { downloadS3ToTemp } from "./shared/s3Download";
-import { readdir, readFile, stat, mkdtempDisposable } from "fs/promises";
-import extract from "extract-zip";
+import { readFile, stat, mkdtempDisposable } from "fs/promises";
+import { safeExtractZip } from "../../../safeExtractZip";
+import { listImportFiles } from "./shared/listImportFiles";
+import { findShallowestImportFile } from "./shared/findShallowestImportFile";
+import path from "path";
+import { xmlNodeToArray } from "./shared/xmlNodeToArray";
 import xmljs from "xml-js";
-import type { JobQueueItem } from "../../JobQueueItem";
+import type { StandardJobQueueItem } from "../../JobQueueItem";
 import { ImportBadFormatError } from "../../../jobs/jobErrors";
 import { debounceJobUpdateProgress } from "../../../jobs/updateJobProgress";
 import { IMPORT_JOB_STEP_COUNT } from "../processImportJob";
 
 export async function cookmateImportJobHandler(
-  job: JobSummary,
-  queueItem: JobQueueItem,
+  job: ImportJobSummary,
+  queueItem: StandardJobQueueItem,
 ): Promise<void> {
-  const jobMeta = job.meta as JobMeta;
+  const jobMeta = job.meta;
   const importLabels = jobMeta.importLabels || [];
 
   if (!queueItem.storageKey) {
@@ -30,22 +34,40 @@ export async function cookmateImportJobHandler(
 
   await using extractDir = await mkdtempDisposable("/tmp/");
   const extractPath = extractDir.path;
-  await extract(zipPath, { dir: extractPath });
+  await safeExtractZip(zipPath, extractPath);
 
-  const fileNames = await readdir(extractPath);
+  const fileNames = await listImportFiles(extractPath);
 
-  const filename = fileNames.find((filename) => filename.endsWith(".xml"));
+  const filename = findShallowestImportFile(fileNames, (fileName) =>
+    fileName.endsWith(".xml"),
+  );
   if (!filename) {
     throw new ImportBadFormatError();
   }
 
-  const xml = await readFile(extractPath + "/" + filename, "utf8");
-  const data = JSON.parse(xmljs.xml2json(xml, { compact: true, spaces: 4 }));
+  const rootPath = path.join(extractPath, path.dirname(filename));
+
+  const xml = await readFile(path.join(extractPath, filename), "utf8");
+
+  let data;
+  try {
+    data = JSON.parse(xmljs.xml2json(xml, { compact: true, spaces: 4 }));
+  } catch {
+    throw new ImportBadFormatError();
+  }
+
+  if (!data?.cookbook) {
+    throw new ImportBadFormatError();
+  }
+
+  const cookmateRecipes = xmlNodeToArray(data.cookbook.recipe);
 
   const grabFieldText = (field: any) => {
     if (!field) return "";
-    if (field.li && Array.isArray(field.li)) {
-      return field.li.map((item: any) => item._text).join("\n");
+
+    const listItems = xmlNodeToArray(field.li);
+    if (listItems.length) {
+      return listItems.map((item: any) => item._text).join("\n");
     }
 
     return field._text || "";
@@ -77,10 +99,10 @@ export async function cookmateImportJobHandler(
       .map((trimmedPath) => basePath + "/" + trimmedPath);
 
     const pathsOnDisk = [];
-    for (const path of paths) {
+    for (const imagePath of paths) {
       try {
-        await stat(path);
-        pathsOnDisk.push(path);
+        await stat(imagePath);
+        pathsOnDisk.push(imagePath);
       } catch (_e) {
         // Do nothing, image does not exist in backup
       }
@@ -96,9 +118,9 @@ export async function cookmateImportJobHandler(
     userId: job.userId,
   });
 
-  const totalCount = data.cookbook.recipe.length;
+  const totalCount = cookmateRecipes.length;
   let processedCount = 0;
-  for (const cookmateRecipe of data.cookbook.recipe) {
+  for (const cookmateRecipe of cookmateRecipes) {
     standardizedRecipeImportInput.push({
       recipe: {
         title: grabFieldText(cookmateRecipe.title),
@@ -116,13 +138,10 @@ export async function cookmateImportJobHandler(
       labels: [...grabLabelTitles(cookmateRecipe.category), ...importLabels],
       images: [
         ...(await grabImagePaths(
-          extractPath + "/images",
+          rootPath + "/images",
           cookmateRecipe.imagepath,
         )),
-        ...(await grabImagePaths(
-          extractPath + "/images",
-          cookmateRecipe.image,
-        )),
+        ...(await grabImagePaths(rootPath + "/images", cookmateRecipe.image)),
       ],
     });
 

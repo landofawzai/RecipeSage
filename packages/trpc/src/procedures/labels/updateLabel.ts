@@ -1,10 +1,20 @@
 import { prisma } from "@recipesage/prisma";
-import { publicProcedure } from "../../trpc";
-import { validateTrpcSession } from "@recipesage/util/server/general";
+import { authenticatedProcedure } from "../../trpc";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { cleanLabelTitle } from "@recipesage/util/shared";
+import { markRecipesForResync } from "@recipesage/util/server/db";
 
-export const updateLabel = publicProcedure
+export const updateLabel = authenticatedProcedure
+  .meta({
+    openapi: {
+      method: "POST",
+      path: "/labels/updateLabel",
+      tags: ["labels"],
+      summary: "Update a label",
+      protect: true,
+    },
+  })
   .input(
     z.object({
       id: z.uuid(),
@@ -12,10 +22,8 @@ export const updateLabel = publicProcedure
       labelGroupId: z.uuid().nullable().optional(),
     }),
   )
+  .output(z.string())
   .mutation(async ({ ctx, input }) => {
-    const session = ctx.session;
-    validateTrpcSession(session);
-
     if (!input.title && input.labelGroupId === undefined) {
       throw new TRPCError({
         message: "You must provide at least one of: title, labelGroupId",
@@ -23,24 +31,38 @@ export const updateLabel = publicProcedure
       });
     }
 
-    const existingLabel = await prisma.label.findFirst({
-      where: {
-        userId: session.userId,
-        title: input.title,
-      },
-    });
+    const title = input.title ? cleanLabelTitle(input.title) : undefined;
 
-    if (existingLabel) {
+    if (input.title && !title) {
       throw new TRPCError({
-        message: "Conflicting label title",
-        code: "CONFLICT",
+        message: "Label title cannot be empty",
+        code: "BAD_REQUEST",
       });
+    }
+
+    if (title) {
+      const existingLabel = await prisma.label.findFirst({
+        where: {
+          id: {
+            not: input.id,
+          },
+          userId: ctx.session.userId,
+          title,
+        },
+      });
+
+      if (existingLabel) {
+        throw new TRPCError({
+          message: "Conflicting label title",
+          code: "CONFLICT",
+        });
+      }
     }
 
     if (input.labelGroupId) {
       const labelGroup = await prisma.labelGroup.findFirst({
         where: {
-          userId: session.userId,
+          userId: ctx.session.userId,
           id: input.labelGroupId,
         },
       });
@@ -53,16 +75,34 @@ export const updateLabel = publicProcedure
       }
     }
 
-    await prisma.label.update({
-      where: {
-        userId: session.userId,
-        id: input.id,
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.label.update({
+          where: {
+            userId: ctx.session.userId,
+            id: input.id,
+          },
+          data: {
+            title,
+            labelGroupId: input.labelGroupId,
+          },
+        });
+
+        await markRecipesForResync(
+          {
+            recipeLabels: {
+              some: {
+                labelId: input.id,
+              },
+            },
+          },
+          tx,
+        );
       },
-      data: {
-        title: input.title,
-        labelGroupId: input.labelGroupId,
+      {
+        timeout: 30000,
       },
-    });
+    );
 
     return "Ok";
   });

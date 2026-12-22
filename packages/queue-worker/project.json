@@ -17,15 +17,27 @@
         "platform": "node",
         "format": ["cjs"],
         "bundle": true,
-        "minify": false,
-        "external": ["@sentry/profiling-node", "jsdom", "pdfmake", "bullmq"],
+        "minify": true,
+        "external": [
+          "@sentry/profiling-node",
+          "pdfmake",
+          "bullmq",
+          "yauzl-promise",
+          "sharp",
+          "ai",
+          "@ai-sdk/*"
+        ],
+        "excludeFromExternal": ["switch-chinese"],
         "generatePackageJson": true,
         "esbuildConfig": "packages/queue-worker/esbuild.config.js"
       },
       "configurations": {
         "development": {
           "skipTypeCheck": true,
-          "watch": true
+          "watch": true,
+          // In watch mode, generatePackageJson watches package.json through the nx daemon, which starts the daemon even when it is disabled.
+          // The daemon uses CPU while idle (https://github.com/nrwl/nx/issues/37112), so development builds skip it.
+          "generatePackageJson": false
         },
         "production": {}
       }
@@ -54,19 +66,6 @@
           "tsc --project tsconfig.spec.json --noEmit"
         ],
         "parallel": true
-      }
-    },
-    "lint": {
-      "executor": "@nx/eslint:lint",
-      "options": {
-        "maxWarnings": 0
-      }
-    },
-    "test": {
-      "executor": "@nx/vite:test",
-      "outputs": ["{options.reportsDirectory}"],
-      "options": {
-        "reportsDirectory": "../../coverage/packages/queue-worker"
       }
     }
   }

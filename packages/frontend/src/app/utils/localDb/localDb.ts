@@ -1,26 +1,32 @@
 import { DBSchema, IDBPDatabase, openDB } from "idb";
 import * as Sentry from "@sentry/browser";
-import {
+import type {
   AssistantMessageSummary,
   JobSummary,
   LabelGroupSummary,
   LabelSummary,
+  MealPlanItemSummary,
   MealPlanSummaryWithItems,
   RecipeSummary,
   SessionDTO,
+  ShoppingListItemSummary,
   ShoppingListSummaryWithItems,
   UserPublic,
 } from "@recipesage/prisma";
 import { trpcClient as trpc } from "../trpcClient";
+import { getLocalDbUpgradeMessages } from "./localDbUpgradeMessages";
 import { localDBMigration_1 } from "./migrations/localDBMigration_1";
 import { localDBMigration_2 } from "./migrations/localDBMigration_2";
+import { localDBMigration_3 } from "./migrations/localDBMigration_3";
 
 export enum ObjectStoreName {
   Recipes = "recipes",
   Labels = "labels",
   LabelGroups = "labelGroups",
   ShoppingLists = "shoppingLists",
+  PendingShoppingListItemUpdates = "pendingShoppingListItemUpdates",
   MealPlans = "mealPlans",
+  PendingMealPlanItemUpdates = "pendingMealPlanItemUpdates",
   UserProfiles = "userProfiles",
   AssistantMessages = "assistantMessages",
   Jobs = "jobs",
@@ -30,11 +36,15 @@ export enum ObjectStoreName {
 export enum KVStoreKeys {
   Session = "session",
   RecipeSearchIndex = "recipeSearchIndex",
+  RecipeSearchIndexVersion = "recipeSearchIndexVersion",
   LastSync = "lastSync",
+  SyncUpdatedAtByRecipeId = "syncUpdatedAtByRecipeId",
   LastSessionUserId = "lastSessionUserId",
   MyUserProfile = "myUserProfile",
   MyFriends = "myFriends",
   MyStats = "myStats",
+  MyCapabilities = "myCapabilities",
+  PersistenceRequested = "persistenceRequested",
 }
 
 export interface KVSession {
@@ -45,11 +55,19 @@ export interface KVRecipeSearchIndex {
   key: KVStoreKeys.RecipeSearchIndex;
   value: string;
 }
+export interface KVRecipeSearchIndexVersion {
+  key: KVStoreKeys.RecipeSearchIndexVersion;
+  value: number;
+}
 export interface KVLastSync {
   key: KVStoreKeys.LastSync;
   value: {
     datetime: Date;
   };
+}
+export interface KVSyncUpdatedAtByRecipeId {
+  key: KVStoreKeys.SyncUpdatedAtByRecipeId;
+  value: Record<string, number>;
 }
 export interface KVLastSessionUserId {
   key: KVStoreKeys.LastSessionUserId;
@@ -67,15 +85,27 @@ export interface KVMyStats {
   key: KVStoreKeys.MyStats;
   value: Awaited<ReturnType<typeof trpc.users.getMyStats.query>>;
 }
+export interface KVMyCapabilities {
+  key: KVStoreKeys.MyCapabilities;
+  value: Awaited<ReturnType<typeof trpc.users.getMyCapabilities.query>>;
+}
+export interface KVPersistenceRequested {
+  key: KVStoreKeys.PersistenceRequested;
+  value: boolean;
+}
 
 export type KVStoreValue = {
   [KVStoreKeys.Session]: KVSession;
   [KVStoreKeys.RecipeSearchIndex]: KVRecipeSearchIndex;
+  [KVStoreKeys.RecipeSearchIndexVersion]: KVRecipeSearchIndexVersion;
   [KVStoreKeys.LastSync]: KVLastSync;
+  [KVStoreKeys.SyncUpdatedAtByRecipeId]: KVSyncUpdatedAtByRecipeId;
   [KVStoreKeys.LastSessionUserId]: KVLastSessionUserId;
   [KVStoreKeys.MyUserProfile]: KVMyUserProfile;
   [KVStoreKeys.MyFriends]: KVMyFriends;
   [KVStoreKeys.MyStats]: KVMyStats;
+  [KVStoreKeys.MyCapabilities]: KVMyCapabilities;
+  [KVStoreKeys.PersistenceRequested]: KVPersistenceRequested;
 };
 
 export interface RSLocalDB extends DBSchema {
@@ -109,11 +139,29 @@ export interface RSLocalDB extends DBSchema {
       userId: string;
     };
   };
+  [ObjectStoreName.PendingShoppingListItemUpdates]: {
+    key: string;
+    value: ShoppingListItemSummary & {
+      deleted: boolean;
+    };
+    indexes: {
+      shoppingListId: string;
+    };
+  };
   [ObjectStoreName.MealPlans]: {
     key: string;
     value: MealPlanSummaryWithItems;
     indexes: {
       userId: string;
+    };
+  };
+  [ObjectStoreName.PendingMealPlanItemUpdates]: {
+    key: string;
+    value: MealPlanItemSummary & {
+      deleted: boolean;
+    };
+    indexes: {
+      mealPlanId: string;
     };
   };
   [ObjectStoreName.UserProfiles]: {
@@ -135,9 +183,23 @@ export interface RSLocalDB extends DBSchema {
 }
 
 const connect = () => {
-  const migrations = [localDBMigration_1, localDBMigration_2];
+  const migrations = [
+    localDBMigration_1,
+    localDBMigration_2,
+    localDBMigration_3,
+  ];
 
   const dbP = openDB<RSLocalDB>(`localDb`, migrations.length, {
+    terminated: () => {
+      console.error(
+        "Local DB connection was terminated by the browser. Reconnecting on next use.",
+      );
+      Sentry.captureMessage("Local DB connection was terminated", {
+        level: "warning",
+      });
+
+      if (localDbP === dbP) localDbP = undefined;
+    },
     blocking: async () => {
       dbP.then((db) => {
         db.close();
@@ -150,14 +212,15 @@ const connect = () => {
           self.registration instanceof ServiceWorkerRegistration
         ) {
           // We're in a service worker
-          self.registration.update();
+          self.registration.update().catch((e) => {
+            console.error("Failed to check for service worker update", e);
+          });
         } else {
           // We're in a window
-          const confirmed = prompt(
-            "A new version of the app is available. The app will refresh to load the new version",
-          );
+          const messages = getLocalDbUpgradeMessages();
+          const confirmed = confirm(messages.confirm);
           if (confirmed) self.location.reload();
-          else alert("The app will not work correctly until it is refreshed");
+          else alert(messages.notRefreshed);
         }
       });
     },

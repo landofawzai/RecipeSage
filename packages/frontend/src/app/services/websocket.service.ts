@@ -1,17 +1,18 @@
 import { Injectable, inject } from "@angular/core";
 import { UtilService } from "./util.service";
-import { GRIP_WS_URL } from "../../environments/environment";
-import { trpcClient } from "../utils/trpcClient";
-import { TRPCClientError } from "@trpc/client";
+import { ServerActionsService } from "./server-actions.service";
+import { serverConfig } from "../utils/serverConfig";
 
 @Injectable({
   providedIn: "root",
 })
 export class WebsocketService {
   utilService = inject(UtilService);
+  private serverActionsService = inject(ServerActionsService);
 
   connection: WebSocket | undefined;
   reconnectTimeout: NodeJS.Timeout | undefined;
+  private connecting = false;
 
   listeners: Record<string, Set<(msg: Record<string, any>) => void>> = {};
 
@@ -19,7 +20,7 @@ export class WebsocketService {
     this.connect();
 
     // Before tab close, cleanup WS handler and connection
-    window.addEventListener("beforeunload", () => {
+    window.addEventListener("pagehide", () => {
       try {
         if (this.connection) {
           this.connection.onclose = () => {};
@@ -27,11 +28,10 @@ export class WebsocketService {
         }
       } catch (e) {}
     });
-  }
 
-  isConnected() {
-    if (this.connection) return true;
-    return false;
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) this.triggerReconnect();
+    });
   }
 
   on(eventName: string, cb: (msg: Record<string, any>) => void) {
@@ -57,59 +57,76 @@ export class WebsocketService {
   }
 
   async triggerReconnect() {
+    this.detachConnection();
+    await this.connect();
+  }
+
+  private detachConnection() {
+    const previous = this.connection;
+    this.connection = undefined;
+    if (!previous) return;
+
+    previous.onopen = null;
+    previous.onmessage = null;
+    previous.onerror = null;
+    previous.onclose = null;
+
     try {
-      this.connection?.close();
+      previous.close();
     } catch (e) {
       console.warn(e);
     }
-    this.connect();
   }
 
   // Connection
   private async connect() {
-    if (!this.utilService.isLoggedIn()) return this.queueReconnect();
+    if (this.connecting) return;
+    this.connecting = true;
 
     try {
-      await trpcClient.users.validateSession.query();
-    } catch (e) {
-      if (e instanceof TRPCClientError) {
-        if (e.data?.httpStatus === 401) {
-          // We break the reconnect loop until the next auth
-          return;
-        }
-      }
-      return this.queueReconnect();
-    }
+      if (!this.utilService.isLoggedIn()) return this.queueReconnect();
 
-    let prot = "ws";
-    if ((window.location.href as any).indexOf("https") > -1) prot = "wss";
-
-    const connBaseUrl =
-      GRIP_WS_URL || prot + "://" + window.location.hostname + "/grip/ws";
-
-    this.connection = new WebSocket(
-      connBaseUrl + this.utilService.getTokenQuery(),
-    );
-
-    this.connection.onopen = () => {
-      this.handleMessage({
-        type: "connected",
+      let unauthorized = false;
+      const session = await this.serverActionsService.users.validateSession({
+        401: () => {
+          unauthorized = true;
+        },
+        "*": () => {},
       });
-    };
+      if (unauthorized) {
+        // We break the reconnect loop until the next auth
+        return;
+      }
+      if (!session) return this.queueReconnect();
 
-    this.connection.onmessage = (payload: { data: string }) => {
-      this.handleMessage(JSON.parse(payload.data));
-    };
+      const connection = new WebSocket(
+        serverConfig.gripWsBase + this.utilService.getTokenQuery(),
+      );
+      this.connection = connection;
 
-    this.connection.onerror = () => {
-      if (this.connection?.readyState === WebSocket.OPEN)
-        this.connection.close();
-      this.queueReconnect();
-    };
+      connection.onopen = () => {
+        this.handleMessage({
+          type: "connected",
+        });
+      };
 
-    this.connection.onclose = () => {
-      this.queueReconnect();
-    };
+      connection.onmessage = (payload: { data: string }) => {
+        this.handleMessage(JSON.parse(payload.data));
+      };
+
+      connection.onerror = () => {
+        if (this.connection !== connection) return;
+        if (connection.readyState === WebSocket.OPEN) connection.close();
+        this.queueReconnect();
+      };
+
+      connection.onclose = () => {
+        if (this.connection !== connection) return;
+        this.queueReconnect();
+      };
+    } finally {
+      this.connecting = false;
+    }
   }
 
   private queueReconnect() {
@@ -118,8 +135,8 @@ export class WebsocketService {
     if (this.reconnectTimeout) return;
 
     this.reconnectTimeout = setTimeout(async () => {
-      this.triggerReconnect();
       this.reconnectTimeout = undefined;
+      await this.triggerReconnect();
     }, RECONNECT_TIMEOUT_WAIT);
   }
 

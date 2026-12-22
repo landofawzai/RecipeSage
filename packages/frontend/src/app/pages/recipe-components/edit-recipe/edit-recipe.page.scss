@@ -20,9 +20,19 @@
   }
 }
 
+.miniflex-nutrition {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  column-gap: 20px;
+
+  > .full-width {
+    grid-column: 1 / -1;
+  }
+}
+
 .rating-lastMadeAt {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .rating,
@@ -51,6 +61,21 @@
   grid-template-columns: repeat(auto-fill, minmax(min(350px, 100%), auto));
   background: var(--ion-item-background);
   margin-bottom: 100px;
+}
+
+ion-accordion [slot="content"] {
+  overflow: hidden;
+}
+
+.nutrition-badge {
+  margin-right: 8px;
+}
+
+.nutrition-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  padding: 0 16px;
 }
 
 .recipe-input {

@@ -10,8 +10,14 @@ import { logError } from "./logError";
 import {
   validateSession,
   extendSession,
+  validatePrintToken,
+  RateLimitTier,
+  type PrintableResource,
 } from "@recipesage/util/server/general";
 import { Session } from "@recipesage/prisma";
+import { rateLimitHandler } from "./rateLimitHandler";
+import { OpenApiRouteMeta, registerOpenApiRoute } from "./openapi/registry";
+import { AuthenticationEnforcement } from "./authenticationEnforcement";
 
 const handleServerError = (e: unknown, res: Response) => {
   if (e instanceof ServerError) {
@@ -33,15 +39,20 @@ const handleServerError = (e: unknown, res: Response) => {
   }
 };
 
-export enum AuthenticationEnforcement {
-  Required = "required",
-  Optional = "optional",
-  None = "none",
-}
+type AuthenticatedSession = Pick<Session, "userId">;
 type SessionPresent = {
-  [AuthenticationEnforcement.Required]: Session;
-  [AuthenticationEnforcement.Optional]: Session | undefined;
+  [AuthenticationEnforcement.Required]: AuthenticatedSession;
+  [AuthenticationEnforcement.Optional]: AuthenticatedSession | undefined;
   [AuthenticationEnforcement.None]: undefined;
+};
+
+const getUserSessionFromToken = async (token: string | undefined) => {
+  if (!token) return undefined;
+
+  const session = await validateSession(token);
+  if (session) extendSession(session);
+
+  return session;
 };
 type Zodifiable<P, Q, B, R> = {
   params?: ZodSchema<P>;
@@ -64,8 +75,11 @@ export const defineHandler = <
   opts: {
     schema: Zodifiable<GParams, GQuery, GBody, GResponse>;
     authentication: GAuthentication;
+    rateLimit?: RateLimitTier;
     beforeHandlers?: Handler[];
     afterHandlers?: Handler[];
+    openapi?: OpenApiRouteMeta;
+    printableResource?: (params: GParams) => PrintableResource;
   },
   handler: (
     req: Request<GParams, GResponse, GBody, GQuery>,
@@ -80,11 +94,21 @@ export const defineHandler = <
     next: NextFunction,
   ) => Promise<HandlerResult | void>,
 ) => {
+  if (opts.openapi) {
+    registerOpenApiRoute({
+      openapi: opts.openapi,
+      authentication: opts.authentication,
+      schema: opts.schema,
+    });
+  }
+
   return [
+    ...(opts.rateLimit ? [rateLimitHandler(opts.rateLimit)] : []),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
+        let params: GParams | undefined;
         try {
-          opts.schema.params?.parse(req.params);
+          params = opts.schema.params?.parse(req.params);
           opts.schema.query?.parse(req.query);
           opts.schema.body?.parse(req.body);
         } catch (e) {
@@ -94,32 +118,46 @@ export const defineHandler = <
           throw new InternalServerError("Unknown error parsing request");
         }
 
-        let session: Session | undefined;
+        let session: AuthenticatedSession | undefined;
         if (opts.authentication !== AuthenticationEnforcement.None) {
           const authorization = req.headers.authorization;
-          const queryToken = req.query.token as string | undefined;
+          const sessionTokenFromQuery =
+            typeof req.query.token === "string" ? req.query.token : undefined;
+          const printToken =
+            opts.printableResource && typeof req.query.printToken === "string"
+              ? req.query.printToken
+              : undefined;
+          const printableResource =
+            printToken && opts.printableResource && params
+              ? opts.printableResource(params)
+              : undefined;
+
           if (
             opts.authentication === AuthenticationEnforcement.Required &&
-            !(authorization || queryToken)
+            !authorization &&
+            !sessionTokenFromQuery &&
+            !printToken
           ) {
             throw new UnauthorizedError(
               "You must pass an authorization header",
             );
           }
 
-          if (authorization || queryToken) {
-            const token = authorization
-              ? authorization.split(" ").at(1)
-              : queryToken;
-            session = token ? await validateSession(token) : undefined;
-            if (session) extendSession(session);
+          if (authorization || sessionTokenFromQuery) {
+            session = await getUserSessionFromToken(
+              authorization
+                ? authorization.split(" ").at(1)
+                : sessionTokenFromQuery,
+            );
+          } else if (printToken && printableResource) {
+            session = await validatePrintToken(printToken, printableResource);
+          }
 
-            if (
-              opts.authentication === AuthenticationEnforcement.Required &&
-              !session
-            ) {
-              throw new UnauthorizedError("Token is not valid");
-            }
+          if (
+            opts.authentication === AuthenticationEnforcement.Required &&
+            !session
+          ) {
+            throw new UnauthorizedError("Token is not valid");
           }
         }
 
@@ -137,7 +175,24 @@ export const defineHandler = <
         const result = await handler(req as any, res as any, next);
 
         if (result) {
-          res.status(result.statusCode).send(result.data);
+          let data = result.data;
+          if (opts.schema.response) {
+            try {
+              data = opts.schema.response.parse(result.data);
+            } catch (e) {
+              if (e instanceof ZodError) {
+                const routeLabel = opts.openapi
+                  ? `${opts.openapi.method.toUpperCase()} ${opts.openapi.path}`
+                  : req.path;
+                throw new InternalServerError(
+                  `Response validation failed for ${routeLabel}`,
+                  { cause: e },
+                );
+              }
+              throw e;
+            }
+          }
+          res.status(result.statusCode).send(data);
         }
       } catch (e) {
         handleServerError(e, res);

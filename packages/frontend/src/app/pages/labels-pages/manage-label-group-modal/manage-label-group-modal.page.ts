@@ -1,32 +1,80 @@
-import { Component, Input, inject } from "@angular/core";
+import {
+  Component,
+  Input,
+  inject,
+  ChangeDetectionStrategy,
+} from "@angular/core";
 import {
   ModalController,
   AlertController,
   ToggleCustomEvent,
 } from "@ionic/angular";
-import { LoadingService } from "~/services/loading.service";
 import { TranslateService } from "@ngx-translate/core";
 import type { LabelGroupSummary, LabelSummary } from "@recipesage/prisma";
-import { TRPCService } from "../../../services/trpc.service";
+import { ServerActionsService } from "../../../services/server-actions.service";
+import { createBusyState } from "../../../utils/createBusyState";
 import {
   SelectableItem,
   SelectMultipleItemsComponent,
 } from "../../../components/select-multiple-items/select-multiple-items.component";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
+import { TextInputComponent } from "../../../components/forms/text-input/text-input.component";
+import {
+  IonHeader,
+  IonToolbar,
+  IonTitle,
+  IonButtons,
+  IonButton,
+  IonIcon,
+  IonContent,
+  IonItem,
+  IonList,
+  IonItemGroup,
+  IonNote,
+  IonToggle,
+  IonLabel,
+  IonFooter,
+  IonSpinner,
+} from "@ionic/angular";
+import { closeOutline } from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "page-manage-label-group-modal",
   templateUrl: "manage-label-group-modal.page.html",
   styleUrls: ["manage-label-group-modal.page.scss"],
-  imports: [...SHARED_UI_IMPORTS, SelectMultipleItemsComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    TextInputComponent,
+    SelectMultipleItemsComponent,
+    IonHeader,
+    IonToolbar,
+    IonTitle,
+    IonButtons,
+    IonButton,
+    IonIcon,
+    IonContent,
+    IonItem,
+    IonList,
+    IonItemGroup,
+    IonNote,
+    IonToggle,
+    IonLabel,
+    IonFooter,
+    IonSpinner,
+  ],
 })
 export class ManageLabelGroupModalPage {
+  constructor() {
+    addIcons({ closeOutline });
+  }
+
   private translate = inject(TranslateService);
-  private loadingService = inject(LoadingService);
   private modalCtrl = inject(ModalController);
   private alertCtrl = inject(AlertController);
-  private trpcService = inject(TRPCService);
+  private serverActionsService = inject(ServerActionsService);
 
   @Input({
     required: true,
@@ -40,20 +88,21 @@ export class ManageLabelGroupModalPage {
 
   warnWhenNotPresent: boolean = false;
 
+  saving = createBusyState();
+  deleting = createBusyState();
+
   async ionViewWillEnter() {
     this.title = this.labelGroup.title;
     this.warnWhenNotPresent = this.labelGroup.warnWhenNotPresent;
 
-    const labelsResult = await this.trpcService.handle(
-      this.trpcService.trpc.labels.getLabels.query(),
-    );
+    const labelsResult = await this.serverActionsService.labels.getLabels();
     if (labelsResult) {
-      this.labels = labelsResult;
-      this.ungroupedLabels = labelsResult.filter((label) => {
+      this.labels = labelsResult.sort((a, b) => a.title.localeCompare(b.title));
+      this.ungroupedLabels = this.labels.filter((label) => {
         return !label.labelGroupId;
       });
 
-      for (const label of labelsResult) {
+      for (const label of this.labels) {
         if (label.labelGroupId === this.labelGroup.id) {
           this.selectedLabels.push(label);
         }
@@ -73,7 +122,7 @@ export class ManageLabelGroupModalPage {
     const mapped = labels.map((label) => ({
       id: label.id,
       title: label.title,
-      icon: "pricetag",
+      icon: "pricetag-outline",
     }));
 
     return mapped;
@@ -96,55 +145,55 @@ export class ManageLabelGroupModalPage {
   async save() {
     if (!this.title) return;
 
-    const loading = this.loadingService.start();
-    const result = await this.trpcService.handle(
-      this.trpcService.trpc.labelGroups.updateLabelGroup.mutate({
-        id: this.labelGroup.id,
-        title: this.title,
-        labelIds: this.selectedLabels.map((selectedLabel) => selectedLabel.id),
-        warnWhenNotPresent: this.warnWhenNotPresent,
-      }),
-      {
-        409: async () => {
-          const header = await this.translate
-            .get("pages.manageLabelGroupModal.conflict")
-            .toPromise();
-          const message = await this.translate
-            .get("pages.manageLabelGroupModal.conflictMessage")
-            .toPromise();
-          const okay = await this.translate.get("generic.okay").toPromise();
-
-          const alert = await this.alertCtrl.create({
-            header,
-            message,
-            buttons: [
-              {
-                text: okay,
-                role: "cancel",
-              },
-            ],
-          });
-
-          alert.present();
+    const result = await this.saving.run(() =>
+      this.serverActionsService.labelGroups.updateLabelGroup(
+        {
+          id: this.labelGroup.id,
+          title: this.title,
+          labelIds: this.selectedLabels.map(
+            (selectedLabel) => selectedLabel.id,
+          ),
+          warnWhenNotPresent: this.warnWhenNotPresent,
         },
-      },
+        {
+          409: async () => {
+            const header = await this.translate
+              .get("pages.manageLabelGroupModal.conflict")
+              .toPromise();
+            const message = await this.translate
+              .get("pages.manageLabelGroupModal.conflictMessage")
+              .toPromise();
+            const okay = await this.translate.get("generic.okay").toPromise();
+
+            const alert = await this.alertCtrl.create({
+              header,
+              message,
+              buttons: [
+                {
+                  text: okay,
+                  role: "cancel",
+                },
+              ],
+            });
+
+            alert.present();
+          },
+        },
+      ),
     );
-    loading.dismiss();
     if (result) {
       this.cancel();
     }
   }
 
   async _delete() {
-    const loading = this.loadingService.start();
-    await this.trpcService.handle(
-      this.trpcService.trpc.labelGroups.deleteLabelGroup.mutate({
+    await this.deleting.run(async () => {
+      await this.serverActionsService.labelGroups.deleteLabelGroup({
         id: this.labelGroup.id,
-      }),
-    );
-    loading.dismiss();
+      });
 
-    this.cancel();
+      this.cancel();
+    });
   }
 
   async delete() {

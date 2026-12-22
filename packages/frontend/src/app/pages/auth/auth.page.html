@@ -1,15 +1,20 @@
-<ion-header>
+<ion-header [translucent]="true">
   <ion-toolbar color="nav">
     @if (isInModal) {
       <ion-buttons slot="start">
         <ion-button (click)="logout()">
-          <ion-icon slot="icon-only" name="close"></ion-icon>
+          <ion-icon slot="icon-only" name="close-outline"></ion-icon>
         </ion-button>
       </ion-buttons>
     }
     @if (!isInModal) {
       <ion-buttons slot="start">
-        <ion-menu-button></ion-menu-button>
+        @if (!showBack) {
+          <ion-menu-button></ion-menu-button>
+        }
+        @if (showBack) {
+          <ion-back-button [defaultHref]="defaultBackHref"></ion-back-button>
+        }
       </ion-buttons>
     }
     @if (showLogin) {
@@ -21,7 +26,7 @@
   </ion-toolbar>
 </ion-header>
 
-<ion-content class="ion-padding">
+<ion-content [fullscreen]="true" class="ion-padding">
   <div class="auth-container">
     <ion-list>
       <div class="auth-entry">
@@ -52,79 +57,68 @@
 
         @if (!showLogin) {
           <div>
-            <ion-item>
-              <ion-input
-                label="{{ 'pages.auth.input.name' | translate }}"
-                labelPlacement="stacked"
-                [(ngModel)]="name"
-                type="text"
-              ></ion-input>
-            </ion-item>
+            <text-input
+              label="{{ 'pages.auth.input.name' | translate }}"
+              [(ngModel)]="name"
+              type="text"
+            ></text-input>
             <br />
           </div>
         }
 
-        <ion-item>
-          <ion-input
-            label="{{ 'pages.auth.input.email' | translate }}"
-            labelPlacement="stacked"
-            [(ngModel)]="email"
-            type="email"
-          ></ion-input>
-        </ion-item>
+        <text-input
+          label="{{ 'pages.auth.input.email' | translate }}"
+          [(ngModel)]="email"
+          type="email"
+        ></text-input>
         <br />
 
-        <ion-item>
-          <ion-input
-            label="{{ 'pages.auth.input.password' | translate }}"
-            labelPlacement="stacked"
-            [(ngModel)]="password"
-            [type]="revealPassword ? 'text' : 'password'"
-            (keyup.enter)="showLogin && auth()"
+        <text-input
+          label="{{ 'pages.auth.input.password' | translate }}"
+          [(ngModel)]="password"
+          [type]="revealPassword ? 'text' : 'password'"
+          (keyup.enter)="showLogin && auth()"
+        >
+          <ion-button
+            fill="clear"
+            size="small"
+            slot="end"
+            [attr.aria-label]="'pages.auth.showHidePassword' | translate"
+            (click)="revealPassword = !revealPassword"
           >
-            <ion-button
-              fill="clear"
-              slot="end"
-              aria-label="Show/hide password"
-              (click)="revealPassword = !revealPassword"
-            >
-              <ion-icon
-                slot="icon-only"
-                [name]="revealPassword ? 'eye-off' : 'eye'"
-                aria-hidden="true"
-                color="medium"
-              ></ion-icon>
-            </ion-button>
-          </ion-input>
-        </ion-item>
+            <ion-icon
+              slot="icon-only"
+              [name]="revealPassword ? 'eye-off-outline' : 'eye-outline'"
+              aria-hidden="true"
+              color="medium"
+            ></ion-icon>
+          </ion-button>
+        </text-input>
         <br />
 
         @if (!showLogin) {
           <div>
-            <ion-item>
-              <ion-input
-                label="{{ 'pages.auth.input.confirmPassword' | translate }}"
-                labelPlacement="stacked"
-                [(ngModel)]="confirmPassword"
-                [type]="revealPassword ? 'text' : 'password'"
-                (keyup.enter)="auth()"
+            <text-input
+              label="{{ 'pages.auth.input.confirmPassword' | translate }}"
+              [(ngModel)]="confirmPassword"
+              [type]="revealPassword ? 'text' : 'password'"
+              (keyup.enter)="auth()"
+            >
+              <ion-button
+                fill="clear"
+                size="small"
+                slot="end"
+                [attr.aria-label]="'pages.auth.showHidePassword' | translate"
+                (click)="revealPassword = !revealPassword"
               >
-                <ion-button
-                  fill="clear"
-                  slot="end"
-                  aria-label="Show/hide password"
-                  (click)="revealPassword = !revealPassword"
-                >
-                  <ion-icon
-                    slot="icon-only"
-                    [name]="revealPassword ? 'eye-off' : 'eye'"
-                    aria-hidden="true"
-                    color="medium"
-                    size="small"
-                  ></ion-icon>
-                </ion-button>
-              </ion-input>
-            </ion-item>
+                <ion-icon
+                  slot="icon-only"
+                  [name]="revealPassword ? 'eye-off-outline' : 'eye-outline'"
+                  aria-hidden="true"
+                  color="medium"
+                ></ion-icon>
+              </ion-button>
+            </text-input>
             <br /><br />
           </div>
         }
@@ -139,14 +133,28 @@
 
       <div class="ion-padding">
         @if (showLogin) {
-          <ion-button expand="block" [disabled]="loading" (click)="auth()">{{
-            "pages.auth.button.login" | translate
-          }}</ion-button>
+          <ion-button
+            expand="block"
+            [disabled]="loggingIn.busy()"
+            (click)="auth()"
+          >
+            @if (loggingIn.busy()) {
+              <ion-spinner slot="start" name="crescent"></ion-spinner>
+            }
+            {{ "pages.auth.button.login" | translate }}
+          </ion-button>
         }
         @if (!showLogin) {
-          <ion-button expand="block" [disabled]="loading" (click)="auth()">{{
-            "pages.auth.button.register" | translate
-          }}</ion-button>
+          <ion-button
+            expand="block"
+            [disabled]="loggingIn.busy()"
+            (click)="auth()"
+          >
+            @if (loggingIn.busy()) {
+              <ion-spinner slot="start" name="crescent"></ion-spinner>
+            }
+            {{ "pages.auth.button.register" | translate }}
+          </ion-button>
         }
       </div>
 
@@ -160,8 +168,15 @@
       @if (!isSelfHost) {
         <div class="ion-padding-start ion-padding-end ion-padding-bottom">
           <sign-in-with-google
+            [allowRegistration]="!showLogin"
+            (accountNotFound)="onSsoAccountNotFound()"
             (signInComplete)="signInWithGoogleComplete($event)"
           ></sign-in-with-google>
+          <sign-in-with-apple
+            [allowRegistration]="!showLogin"
+            (accountNotFound)="onSsoAccountNotFound()"
+            (signInComplete)="signInWithAppleComplete($event)"
+          ></sign-in-with-apple>
         </div>
       }
 

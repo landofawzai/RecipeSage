@@ -29,6 +29,15 @@ export enum SupportedLanguages {
   FI = "fi", // Finnish
   SV = "sv", // Swedish
   RO = "ro", // Romanian
+  CS = "cs", // Czech
+  AR_SA = "ar-sa", // Arabic, Saudi Arabia
+  HI = "hi", // Hindi
+  ES_MX = "es-mx", // Spanish, Mexico
+  KO = "ko", // Korean
+  NB_NO = "nb-no", // Norwegian Bokmål, Norway
+  TR = "tr", // Turkish
+  ZH_HANT = "zh-hant", // Chinese (Traditional)
+  SI = "si",
 }
 
 export enum SupportedFontSize {
@@ -82,11 +91,25 @@ export enum MealPlanStartOfWeekOptions {
   Sunday = "sunday",
 }
 
+export enum MealPlanViewTypeOptions {
+  Calendar = "calendar",
+  List = "list",
+}
+
+export enum RecipeDetailsLayoutOptions {
+  Automatic = "automatic",
+  Stacked = "stacked",
+  SideBySide = "sideBySide",
+  SideBySideEqualWidth = "sideBySideEqualWidth",
+  Tabs = "tabs",
+}
+
 export enum StartPageOptions {
   MyRecipes = "myRecipes",
   ManageLabels = "manageLabels",
   MealPlans = "mealPlans",
   ShoppingLists = "shoppingLists",
+  LastOpenedPage = "lastOpenedPage",
 }
 
 export enum ShoppingListSortOptions {
@@ -96,6 +119,21 @@ export enum ShoppingListSortOptions {
   CreatedAtDesc = "-createdAt",
 }
 
+export enum OfflineModePromptOptions {
+  Ask = "ask",
+  Never = "never",
+}
+
+export enum TimerSoundOptions {
+  Marimba = "marimba",
+  Osmium = "osmium",
+  Oxygen = "oxygen",
+  Carbon = "carbon",
+  Nudge = "nudge",
+  Rise = "rise",
+  Drip = "drip",
+}
+
 export enum GlobalPreferenceKey {
   EnableSplitPane = "global.enableSplitPane",
   Language = "global.language",
@@ -103,6 +141,7 @@ export enum GlobalPreferenceKey {
   Theme = "global.theme",
   PreferencesSync = "global.preferencesSync",
   StartPage = "global.startPage",
+  OfflineModePrompt = "global.offlineModePrompt",
 }
 
 export enum MyRecipesPreferenceKey {
@@ -112,6 +151,7 @@ export enum MyRecipesPreferenceKey {
   ShowImages = "myRecipes.showImages",
   ShowSource = "myRecipes.showSource",
   ShowRecipeDescription = "myRecipes.showRecipeDescription",
+  ShowRating = "myRecipes.showRating",
   ViewType = "myRecipes.viewType",
   SortBy = "myRecipes.sortBy",
   IncludeFriends = "myRecipes.includeFriends",
@@ -119,16 +159,31 @@ export enum MyRecipesPreferenceKey {
 
 export enum RecipeDetailsPreferenceKey {
   EnableWakeLock = "recipeDetails.enableWakeLock",
+  AutoExpandNutrition = "recipeDetails.autoExpandNutrition",
+  Layout = "recipeDetails.layout",
+}
+
+export enum CookModePreferenceKey {
+  FontSize = "cookMode.fontSize",
+}
+
+export enum TimerPreferenceKey {
+  Sound = "timer.sound",
 }
 
 export enum ManageLabelsPreferenceKey {
   ShowCreatedAt = "manageLabels.showCreatedAt",
 }
 
+export enum MeasurementConverterPreferenceKey {
+  EnabledUnits = "measurementConverter.enabledUnits",
+}
+
 export enum MealPlanPreferenceKey {
   ShowAddedBy = "MealPlan.showAddedBy",
   ShowAddedOn = "MealPlan.showAddedOn",
   StartOfWeek = "MealPlan.startOfWeek",
+  ViewType = "MealPlan.viewType",
 }
 
 export enum ShoppingListPreferenceKey {
@@ -151,6 +206,7 @@ export interface AppPreferenceTypes {
   [GlobalPreferenceKey.Theme]: AppTheme;
   [GlobalPreferenceKey.PreferencesSync]: PreferencesSync;
   [GlobalPreferenceKey.StartPage]: StartPageOptions;
+  [GlobalPreferenceKey.OfflineModePrompt]: OfflineModePromptOptions;
 
   [MyRecipesPreferenceKey.EnableLabelIntersection]: boolean;
   [MyRecipesPreferenceKey.ShowLabels]: boolean;
@@ -158,17 +214,27 @@ export interface AppPreferenceTypes {
   [MyRecipesPreferenceKey.ShowImages]: boolean;
   [MyRecipesPreferenceKey.ShowSource]: boolean;
   [MyRecipesPreferenceKey.ShowRecipeDescription]: boolean;
+  [MyRecipesPreferenceKey.ShowRating]: boolean;
   [MyRecipesPreferenceKey.ViewType]: MyRecipesViewTypeOptions;
   [MyRecipesPreferenceKey.SortBy]: MyRecipesSortOptions;
   [MyRecipesPreferenceKey.IncludeFriends]: MyRecipesIncludeFriendsOptions;
 
   [RecipeDetailsPreferenceKey.EnableWakeLock]: boolean;
+  [RecipeDetailsPreferenceKey.AutoExpandNutrition]: boolean;
+  [RecipeDetailsPreferenceKey.Layout]: RecipeDetailsLayoutOptions;
+
+  [CookModePreferenceKey.FontSize]: SupportedFontSize;
+
+  [TimerPreferenceKey.Sound]: TimerSoundOptions;
 
   [ManageLabelsPreferenceKey.ShowCreatedAt]: boolean;
+
+  [MeasurementConverterPreferenceKey.EnabledUnits]: string[];
 
   [MealPlanPreferenceKey.ShowAddedBy]: boolean;
   [MealPlanPreferenceKey.ShowAddedOn]: boolean;
   [MealPlanPreferenceKey.StartOfWeek]: MealPlanStartOfWeekOptions;
+  [MealPlanPreferenceKey.ViewType]: MealPlanViewTypeOptions;
 
   [ShoppingListPreferenceKey.SortBy]: ShoppingListSortOptions;
   [ShoppingListPreferenceKey.ShowAddedBy]: boolean;

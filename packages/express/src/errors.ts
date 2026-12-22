@@ -37,9 +37,27 @@ export class NotAcceptableError extends ServerError {
   }
 }
 
+export class PayloadTooLargeError extends ServerError {
+  constructor(...args: ConstructorParameters<typeof Error>) {
+    super(413, ...args);
+  }
+}
+
 export class UnsupportedMediaTypeError extends ServerError {
   constructor(...args: ConstructorParameters<typeof Error>) {
     super(415, ...args);
+  }
+}
+
+export class TooManyRequestsError extends ServerError {
+  constructor(...args: ConstructorParameters<typeof Error>) {
+    super(429, ...args);
+  }
+}
+
+export class CreditLimitExceededHttpError extends ServerError {
+  constructor(...args: ConstructorParameters<typeof Error>) {
+    super(420, ...args);
   }
 }
 

@@ -1,20 +1,46 @@
-import { Routes } from "@angular/router";
+import { inject } from "@angular/core";
+import { Router, Routes } from "@angular/router";
+import { Capacitor } from "@capacitor/core";
+import { GlobalPreferenceKey, StartPageOptions } from "@recipesage/util/shared";
 
-import { RouteMap } from "./services/util.service";
-import { DefaultPageGuardService } from "./services/default-page-guard.service";
+import { IS_DESKTOP } from "../environments/environment";
+import { getIsElectron } from "./utils/electron";
+import { AuthType, RouteMap, UtilService } from "./services/util.service";
+import { PreferencesService } from "./services/preferences.service";
+import { LastRouteService } from "./services/last-route.service";
 import { UnsavedChangesGuardService } from "./services/unsaved-changes-guard.service";
 
 export const appRoutes: Routes = [
   {
     path: "",
-    loadComponent: () =>
-      import("./pages/info-components/welcome/welcome.page").then(
-        (m) => m.WelcomePage,
-      ),
     pathMatch: "full",
-    canActivate: [DefaultPageGuardService],
-    canDeactivate: [UnsavedChangesGuardService],
-    title: "pages.welcome.tabTitle",
+    redirectTo: () => {
+      if (!inject(UtilService).isLoggedIn()) {
+        if (Capacitor.isNativePlatform() || IS_DESKTOP || getIsElectron()) {
+          return RouteMap.GetStartedPage.getPath();
+        }
+        return RouteMap.AuthPage.getPath(AuthType.Register);
+      }
+
+      const startPage =
+        inject(PreferencesService).preferences[GlobalPreferenceKey.StartPage];
+      switch (startPage) {
+        case StartPageOptions.LastOpenedPage: {
+          const lastRoute = inject(LastRouteService).get();
+          if (lastRoute) return inject(Router).parseUrl(lastRoute);
+          return RouteMap.HomePage.getPath("main");
+        }
+        case StartPageOptions.ManageLabels:
+          return RouteMap.LabelsPage.getPath();
+        case StartPageOptions.MealPlans:
+          return RouteMap.MealPlansPage.getPath();
+        case StartPageOptions.ShoppingLists:
+          return RouteMap.ShoppingListsPage.getPath();
+        case StartPageOptions.MyRecipes:
+        default:
+          return RouteMap.HomePage.getPath("main");
+      }
+    },
   },
   {
     path: RouteMap.HomePage.path,
@@ -105,13 +131,45 @@ export const appRoutes: Routes = [
     title: "pages.contributeThankYou.tabTitle",
   },
   {
-    path: RouteMap.WelcomePage.path,
+    path: "auth/extension",
     loadComponent: () =>
-      import("./pages/info-components/welcome/welcome.page").then(
-        (m) => m.WelcomePage,
+      import("./pages/auth/extension-auth/extension-auth.page").then(
+        (m) => m.ExtensionAuthPage,
       ),
-    canDeactivate: [UnsavedChangesGuardService],
-    title: "pages.welcome.tabTitle",
+    title: "pages.extensionAuth.title",
+  },
+  {
+    path: RouteMap.OAuthAuthorizePage.path,
+    loadComponent: () =>
+      import("./pages/auth/oauth-authorize/oauth-authorize.page").then(
+        (m) => m.OAuthAuthorizePage,
+      ),
+    title: "pages.oauthAuthorize.tabTitle",
+  },
+  {
+    path: RouteMap.OAuthErrorPage.path,
+    loadComponent: () =>
+      import("./pages/auth/oauth-authorize/oauth-authorize.page").then(
+        (m) => m.OAuthAuthorizePage,
+      ),
+    title: "pages.oauthAuthorize.tabTitle",
+    data: { isOAuthError: true },
+  },
+  {
+    path: RouteMap.GetStartedPage.path,
+    loadComponent: () =>
+      import("./pages/get-started/get-started.page").then(
+        (m) => m.GetStartedPage,
+      ),
+    title: "pages.getStarted.tabTitle",
+  },
+  {
+    path: RouteMap.WelcomeFlowPage.path,
+    loadComponent: () =>
+      import("./pages/welcome-flow/welcome-flow.page").then(
+        (m) => m.WelcomeFlowPage,
+      ),
+    title: "pages.welcomeFlow.tabTitle",
   },
   {
     path: RouteMap.AuthPage.path,
@@ -119,6 +177,22 @@ export const appRoutes: Routes = [
       import("./pages/auth/auth.page").then((m) => m.AuthPage),
     canDeactivate: [UnsavedChangesGuardService],
     title: "pages.auth.tabTitle",
+  },
+  {
+    path: RouteMap.ForgotPasswordPage.path,
+    loadComponent: () =>
+      import("./pages/auth/forgot-password/forgot-password.page").then(
+        (m) => m.ForgotPasswordPage,
+      ),
+    title: "pages.forgotPassword.tabTitle",
+  },
+  {
+    path: RouteMap.ResetPasswordPage.path,
+    loadComponent: () =>
+      import("./pages/auth/reset-password/reset-password.page").then(
+        (m) => m.ResetPasswordPage,
+      ),
+    title: "pages.resetPassword.tabTitle",
   },
   {
     path: RouteMap.MealPlansPage.path,
@@ -184,6 +258,57 @@ export const appRoutes: Routes = [
     title: "pages.recipeDetails.tabTitle",
   },
   {
+    path: RouteMap.RecipePageCook.path,
+    loadComponent: () =>
+      import("./pages/recipe-components/cook/cook.page").then(
+        (m) => m.CookPage,
+      ),
+    title: "pages.cook.tabTitle",
+  },
+  {
+    path: RouteMap.DiscoverPage.path,
+    loadComponent: () =>
+      import("./pages/discover-components/discover/discover.page").then(
+        (m) => m.DiscoverPage,
+      ),
+    title: "pages.discover.tabTitle",
+  },
+  {
+    path: RouteMap.PublishDiscoverRecipePage.path,
+    loadComponent: () =>
+      import("./pages/discover-components/publish-discover-recipe/publish-discover-recipe.page").then(
+        (m) => m.PublishDiscoverRecipePage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.publishDiscoverRecipe.tabTitle",
+  },
+  {
+    path: RouteMap.EditDiscoverRecipePage.path,
+    loadComponent: () =>
+      import("./pages/discover-components/publish-discover-recipe/publish-discover-recipe.page").then(
+        (m) => m.PublishDiscoverRecipePage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.publishDiscoverRecipe.tabTitle",
+  },
+  {
+    path: RouteMap.DiscoverRecipePageCook.path,
+    loadComponent: () =>
+      import("./pages/recipe-components/cook/cook.page").then(
+        (m) => m.CookPage,
+      ),
+    data: { isDiscover: true },
+    title: "pages.cook.tabTitle",
+  },
+  {
+    path: RouteMap.DiscoverRecipePage.path,
+    loadComponent: () =>
+      import("./pages/discover-components/discover-recipe/discover-recipe.page").then(
+        (m) => m.DiscoverRecipePage,
+      ),
+    title: "pages.discoverRecipe.tabTitle",
+  },
+  {
     path: RouteMap.SettingsPage.path,
     loadComponent: () =>
       import("./pages/settings-components/settings/settings.page").then(
@@ -218,6 +343,15 @@ export const appRoutes: Routes = [
     title: "pages.myProfile.tabTitle",
   },
   {
+    path: RouteMap.BlockedUsersPage.path,
+    loadComponent: () =>
+      import("./pages/social/blocked-users/blocked-users.page").then(
+        (m) => m.BlockedUsersPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.blockedUsers.tabTitle",
+  },
+  {
     path: RouteMap.ProfilePage.path,
     loadComponent: () =>
       import("./pages/social/profile/profile.page").then((m) => m.ProfilePage),
@@ -232,6 +366,101 @@ export const appRoutes: Routes = [
       ),
     canDeactivate: [UnsavedChangesGuardService],
     title: "pages.export.tabTitle",
+  },
+  {
+    path: RouteMap.JobsPage.path,
+    loadComponent: () =>
+      import("./pages/settings-components/jobs/jobs.page").then(
+        (m) => m.JobsPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.jobs.tabTitle",
+  },
+  {
+    path: RouteMap.ConnectedAppsPage.path,
+    loadComponent: () =>
+      import("./pages/settings-components/connected-apps/connected-apps.page").then(
+        (m) => m.ConnectedAppsPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.connectedApps.tabTitle",
+  },
+  {
+    path: RouteMap.ServerSettingsPage.path,
+    loadComponent: () =>
+      import("./pages/settings-components/server-settings/server-settings.page").then(
+        (m) => m.ServerSettingsPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.serverSettings.tabTitle",
+  },
+  {
+    path: RouteMap.ToolsPage.path,
+    loadComponent: () =>
+      import("./pages/tools/tools.page").then((m) => m.ToolsPage),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.tools.tabTitle",
+  },
+  {
+    path: RouteMap.MorePage.path,
+    loadComponent: () =>
+      import("./pages/more/more.page").then((m) => m.MorePage),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.more.tabTitle",
+  },
+  {
+    path: RouteMap.CookbookGeneratorPage.path,
+    loadComponent: () =>
+      import("./pages/tools/cookbook-generator/cookbook-generator.page").then(
+        (m) => m.CookbookGeneratorPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.cookbook.tabTitle",
+  },
+  {
+    path: RouteMap.NutritionCalculatorPage.path,
+    loadComponent: () =>
+      import("./pages/tools/nutrition-calculator/nutrition-calculator.page").then(
+        (m) => m.NutritionCalculatorPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.nutritionCalculator.tabTitle",
+  },
+  {
+    path: RouteMap.MeasurementConverterPage.path,
+    loadComponent: () =>
+      import("./pages/tools/measurement-converter/measurement-converter.page").then(
+        (m) => m.MeasurementConverterPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.measurementConverter.tabTitle",
+  },
+  {
+    path: RouteMap.CookingTemperaturesPage.path,
+    loadComponent: () =>
+      import("./pages/tools/cooking-temperatures/cooking-temperatures.page").then(
+        (m) => m.CookingTemperaturesPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.cookingTemperatures.tabTitle",
+  },
+  {
+    path: RouteMap.PanBakewareConverterPage.path,
+    loadComponent: () =>
+      import("./pages/tools/pan-bakeware-converter/pan-bakeware-converter.page").then(
+        (m) => m.PanBakewareConverterPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.panBakewareConverter.tabTitle",
+  },
+  {
+    path: RouteMap.SearchByIngredientsPage.path,
+    loadComponent: () =>
+      import("./pages/tools/search-by-ingredients/search-by-ingredients.page").then(
+        (m) => m.SearchByIngredientsPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.searchByIngredients.tabTitle",
   },
   {
     path: RouteMap.ImportPage.path,
@@ -259,6 +488,42 @@ export const appRoutes: Routes = [
       ),
     canDeactivate: [UnsavedChangesGuardService],
     title: "pages.importPaprika.tabTitle",
+  },
+  {
+    path: RouteMap.ImportMelaPage.path,
+    loadComponent: () =>
+      import("./pages/settings-components/import-mela/import-mela.page").then(
+        (m) => m.ImportMelaPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.importMela.tabTitle",
+  },
+  {
+    path: RouteMap.ImportCroutonPage.path,
+    loadComponent: () =>
+      import("./pages/settings-components/import-crouton/import-crouton.page").then(
+        (m) => m.ImportCroutonPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.importCrouton.tabTitle",
+  },
+  {
+    path: RouteMap.ImportCookbookManagerComPage.path,
+    loadComponent: () =>
+      import("./pages/settings-components/import-cookbookmanagercom/import-cookbookmanagercom.page").then(
+        (m) => m.ImportCookbookManagerComPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.importCookbookManagerCom.tabTitle",
+  },
+  {
+    path: RouteMap.ImportFlavorishPage.path,
+    loadComponent: () =>
+      import("./pages/settings-components/import-flavorish/import-flavorish.page").then(
+        (m) => m.ImportFlavorishPage,
+      ),
+    canDeactivate: [UnsavedChangesGuardService],
+    title: "pages.importFlavorish.tabTitle",
   },
   {
     path: RouteMap.ImportJSONLDPage.path,

@@ -1,4 +1,10 @@
-import { Component, inject } from "@angular/core";
+import {
+  Component,
+  inject,
+  ChangeDetectionStrategy,
+  OnDestroy,
+  effect,
+} from "@angular/core";
 import { ActivatedRoute } from "@angular/router";
 import {
   NavController,
@@ -10,21 +16,30 @@ import {
 import { TranslateService } from "@ngx-translate/core";
 import dayjs from "dayjs";
 
-import { linkifyHtml } from "~/utils/linkify";
+import { linkifyHtml } from "../../../utils/linkify";
+import { CookingToolbarService } from "../../../services/cooking-toolbar.service";
+import { UtilService, RouteMap } from "../../../services/util.service";
+import { EventName, EventService } from "../../../services/event.service";
+import { WakeLockService } from "../../../services/wakelock.service";
+import { FullscreenService } from "../../../services/fullscreen.service";
+import { PreferencesService } from "../../../services/preferences.service";
 import {
-  RecipeService,
+  RecipeDetailsPreferenceKey,
   ParsedInstruction,
   ParsedIngredient,
   ParsedNote,
-  RecipeFolderName,
-} from "~/services/recipe.service";
-import { CookingToolbarService } from "~/services/cooking-toolbar.service";
-import { LoadingService } from "~/services/loading.service";
-import { UtilService, RouteMap } from "~/services/util.service";
-import { WakeLockService } from "~/services/wakelock.service";
-import { PreferencesService } from "~/services/preferences.service";
-import { RecipeDetailsPreferenceKey } from "@recipesage/util/shared";
-import { RecipeCompletionTrackerService } from "~/services/recipe-completion-tracker.service";
+  decodeBasicHtmlEntities,
+  parseIngredients,
+  inferRecipeNotation,
+  applyDecimalNotation,
+  type DecimalNotation,
+  parseInstructions,
+  parseNotes,
+} from "@recipesage/util/shared";
+import { RecipeCompletionTrackerService } from "../../../services/recipe-completion-tracker.service";
+import { TimerService } from "../../../services/timer.service";
+import { getClickedInstructionTimer } from "../../../utils/getClickedInstructionTimer";
+import { StartTimerComponent } from "../../../modals/start-timer/start-timer.component";
 
 import { AddRecipeToShoppingListModalPage } from "../add-recipe-to-shopping-list-modal/add-recipe-to-shopping-list-modal.page";
 import { AddRecipeToMealPlanModalPage } from "../add-recipe-to-meal-plan-modal/add-recipe-to-meal-plan-modal.page";
@@ -32,48 +47,117 @@ import { PrintRecipeModalPage } from "../print-recipe-modal/print-recipe-modal.p
 import {
   RecipeDetailsPopoverPage,
   type RecipeDetailsPopoverActionTypes,
+  type RecipeDetailsPopoverStayOpenAction,
 } from "../recipe-details-popover/recipe-details-popover.page";
-import { ShareModalPage } from "~/pages/share-modal/share-modal.page";
-import { AuthPage } from "~/pages/auth/auth.page";
-import { ImageViewerComponent } from "~/modals/image-viewer/image-viewer.component";
-import { ScaleRecipeComponent } from "~/modals/scale-recipe/scale-recipe.component";
-import type {
-  RecipeSummary,
-  RecipeSummaryLite,
-  UserPublic,
-} from "@recipesage/prisma";
-import { TRPCService } from "../../../services/trpc.service";
+import { ShareModalPage } from "../../share-modal/share-modal.page";
+import { AuthPage } from "../../auth/auth.page";
+import { ImageViewerComponent } from "../../../modals/image-viewer/image-viewer.component";
+import {
+  ScaleRecipeComponent,
+  type UnitSystem,
+} from "../../../modals/scale-recipe/scale-recipe.component";
+import { System } from "@recipesage/unitz-ts";
+import type { RecipeSummary, RecipeSummaryLite } from "@recipesage/prisma";
+import { ServerActionsService } from "../../../services/server-actions.service";
 import { Title } from "@angular/platform-browser";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
+import { createBusyState } from "../../../utils/createBusyState";
 import { RatingComponent } from "../../../components/rating/rating.component";
+import { IngredientsInstructionsLayoutComponent } from "../../../components/ingredients-instructions-layout/ingredients-instructions-layout.component";
+import { NullStateComponent } from "../../../components/null-state/null-state.component";
+import { LoadErrorComponent } from "../../../components/load-error/load-error.component";
+import {
+  IonHeader,
+  IonToolbar,
+  IonButtons,
+  IonBackButton,
+  IonTitle,
+  IonButton,
+  IonIcon,
+  IonContent,
+  IonItem,
+  IonThumbnail,
+  IonLabel,
+  IonGrid,
+  IonRow,
+  IonCol,
+  IonAvatar,
+  IonChip,
+  IonSpinner,
+} from "@ionic/angular";
+import {
+  alertCircleOutline,
+  bookOutline,
+  calendarOutline,
+  cloudDownloadOutline,
+  copyOutline,
+  createOutline,
+  documentTextOutline,
+  fitnessOutline,
+  flashlightOutline,
+  linkOutline,
+  listOutline,
+  optionsOutline,
+  pinOutline,
+  pricetagOutline,
+  printOutline,
+  shareOutline,
+  trashOutline,
+} from "ionicons/icons";
+import { addIcons } from "ionicons";
+import { resolveStorageLocation } from "../../../utils/resolveStorageLocation";
 
 @Component({
   standalone: true,
   selector: "page-recipe",
   templateUrl: "recipe.page.html",
   styleUrls: ["recipe.page.scss"],
-  providers: [RecipeService],
-  imports: [...SHARED_UI_IMPORTS, RatingComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    RatingComponent,
+    IngredientsInstructionsLayoutComponent,
+    NullStateComponent,
+    LoadErrorComponent,
+    IonHeader,
+    IonToolbar,
+    IonButtons,
+    IonBackButton,
+    IonTitle,
+    IonButton,
+    IonIcon,
+    IonContent,
+    IonItem,
+    IonThumbnail,
+    IonLabel,
+    IonGrid,
+    IonRow,
+    IonCol,
+    IonAvatar,
+    IonChip,
+    IonSpinner,
+  ],
 })
-export class RecipePage {
+export class RecipePage implements OnDestroy {
   private navCtrl = inject(NavController);
   private alertCtrl = inject(AlertController);
   private toastCtrl = inject(ToastController);
   private modalCtrl = inject(ModalController);
   private popoverCtrl = inject(PopoverController);
-  private loadingService = inject(LoadingService);
   private preferencesService = inject(PreferencesService);
   private wakeLockService = inject(WakeLockService);
+  private fullscreenService = inject(FullscreenService);
   private recipeCompletionTrackerService = inject(
     RecipeCompletionTrackerService,
   );
   private route = inject(ActivatedRoute);
   utilService = inject(UtilService);
-  private recipeService = inject(RecipeService);
   cookingToolbarService = inject(CookingToolbarService);
   private translate = inject(TranslateService);
-  private trpcService = inject(TRPCService);
+  private serverActionsService = inject(ServerActionsService);
   private titleService = inject(Title);
+  private events = inject(EventService);
+  timerService = inject(TimerService);
 
   defaultBackHref: string = RouteMap.HomePage.getPath("main");
 
@@ -81,19 +165,45 @@ export class RecipePage {
     release: () => void;
   } = null;
 
-  me: UserPublic | null = null;
+  recipeId: string = (() => {
+    const recipeId = this.route.snapshot.paramMap.get("recipeId");
+    if (!recipeId) {
+      this.navCtrl.navigateBack(this.defaultBackHref);
+      throw new Error("No recipeId was provided");
+    }
+    return recipeId;
+  })();
+  private meQuery = this.serverActionsService.users.getMeAsSignal({
+    401: () => {},
+  });
+  me = this.meQuery.value;
+  private recipeQuery = this.serverActionsService.recipes.getRecipeAsSignal(
+    {
+      id: this.recipeId,
+    },
+    {
+      404: () => {},
+    },
+  );
+  recipeStatus = this.recipeQuery.status;
   recipe: RecipeSummary | null = null;
+  private isActive = false;
+  deleting = createBusyState();
+  cloning = createBusyState();
+  movingToFolder = createBusyState();
+  recipeLinkUrl = "";
   similarRecipes: RecipeSummaryLite[] = [];
   linkedRecipes: Array<{
     id: string;
     title: string;
     recipeImages: Array<{ image: { location: string } }>;
   }> = [];
-  recipeId: string;
   ingredients?: ParsedIngredient[];
   instructions?: ParsedInstruction[];
   notes?: ParsedNote[];
-  scale = 1;
+  scale: string = "1";
+  decimalNotationMode: DecimalNotation = ".";
+  unitSystem: UnitSystem = "original";
 
   labelGroupIds: string[] = [];
   labelGroupById: Record<
@@ -105,40 +215,92 @@ export class RecipePage {
 
   isLoggedIn: boolean = !!localStorage.getItem("token");
 
-  constructor() {
-    this.updateIsLoggedIn();
-
-    const recipeId = this.route.snapshot.paramMap.get("recipeId");
-    if (!recipeId) {
-      this.navCtrl.navigateBack(this.defaultBackHref);
-      throw new Error("No recipeId was provided");
-    }
-    this.recipeId = recipeId;
-
-    this.scale =
-      this.recipeCompletionTrackerService.getRecipeScale(this.recipeId) || 1;
-
-    this.applyScale();
+  hasNutrition(): boolean {
+    return [
+      this.recipe?.nutritionServingSize,
+      this.recipe?.nutritionCalories,
+      this.recipe?.nutritionTotalFat,
+      this.recipe?.nutritionSaturatedFat,
+      this.recipe?.nutritionTransFat,
+      this.recipe?.nutritionPolyunsaturatedFat,
+      this.recipe?.nutritionMonounsaturatedFat,
+      this.recipe?.nutritionCholesterol,
+      this.recipe?.nutritionSodium,
+      this.recipe?.nutritionTotalCarbs,
+      this.recipe?.nutritionDietaryFiber,
+      this.recipe?.nutritionTotalSugars,
+      this.recipe?.nutritionAddedSugars,
+      this.recipe?.nutritionProtein,
+      this.recipe?.nutritionVitaminD,
+      this.recipe?.nutritionCalcium,
+      this.recipe?.nutritionIron,
+      this.recipe?.nutritionPotassium,
+      this.recipe?.nutritionOtherDetails,
+    ].some((v) => v != null && v !== "");
   }
 
-  ionViewWillEnter() {
-    this.recipe = null;
-    this.me = null;
-    this.similarRecipes = [];
-    this.linkedRecipes = [];
+  constructor() {
+    addIcons({
+      alertCircleOutline,
+      bookOutline,
+      calendarOutline,
+      cloudDownloadOutline,
+      copyOutline,
+      createOutline,
+      documentTextOutline,
+      fitnessOutline,
+      flashlightOutline,
+      linkOutline,
+      listOutline,
+      optionsOutline,
+      pinOutline,
+      pricetagOutline,
+      printOutline,
+      shareOutline,
+      trashOutline,
+    });
+    this.updateIsLoggedIn();
+    effect(() => {
+      const recipe = this.recipeQuery.value();
+      if (!recipe) {
+        this.recipe = null;
+        return;
+      }
+      this.processRecipe(recipe);
+    });
+    this.events.subscribe(EventName.RecipeUpdated, this.onRecipeUpdated);
+  }
 
-    this.loadWithBar();
+  ngOnDestroy() {
+    this.events.unsubscribe(EventName.RecipeUpdated, this.onRecipeUpdated);
+  }
+
+  private onRecipeUpdated = () => {
+    if (this.isActive) {
+      this.recipeQuery.refresh();
+      return;
+    }
+    this.recipe = null;
+  };
+
+  ionViewWillEnter() {
+    this.isActive = true;
+
+    this.scale = this.recipeCompletionTrackerService.getRecipeScale(
+      this.recipeId,
+    );
+    this.unitSystem = this.recipeCompletionTrackerService.getRecipeUnitSystem(
+      this.recipeId,
+    );
+    this.applyScale();
+
+    this.load();
 
     this.setupWakeLock();
   }
 
-  async loadWithBar() {
-    const loading = this.loadingService.start();
-    await this.load();
-    loading.dismiss();
-  }
-
   ionViewWillLeave() {
+    this.isActive = false;
     this.releaseWakeLock();
   }
 
@@ -148,64 +310,49 @@ export class RecipePage {
 
   async load() {
     return Promise.all([
-      this._loadRecipe(),
+      this.recipeQuery.refresh().then(() => {
+        const recipe = this.recipeQuery.value();
+        if (!this.recipe && recipe) {
+          this.processRecipe(recipe);
+        }
+      }),
       this._loadSimilarRecipes(),
-      this._loadMyUserProfile(),
     ]);
   }
 
-  async _loadRecipe() {
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.recipes.getRecipe.query({
-        id: this.recipeId,
-      }),
-    );
-    if (!response) return;
+  private processRecipe(recipe: RecipeSummary) {
+    this.recipe = recipe;
+    this.linkedRecipes =
+      "recipeLinks" in recipe
+        ? recipe.recipeLinks.map((link) => link.linkedRecipe)
+        : [];
 
-    this.recipe = response;
-    if (this.recipe && "recipeLinks" in this.recipe) {
-      const recipeWithLinks = this.recipe as typeof this.recipe & {
-        recipeLinks: Array<{
-          linkedRecipe: {
-            id: string;
-            title: string;
-            recipeImages: Array<{ image: { location: string } }>;
-          };
-        }>;
-      };
-      this.linkedRecipes = recipeWithLinks.recipeLinks.map(
-        (link) => link.linkedRecipe,
-      );
-    }
-    const title = await this.translate
+    this.translate
       .get("generic.labeledPageTitle", {
-        title: this.recipe.title,
+        title: recipe.title,
       })
-      .toPromise();
-    this.titleService.setTitle(title);
+      .toPromise()
+      .then((title) => this.titleService.setTitle(title));
 
-    if (this.recipe.url && !this.recipe.url.trim().startsWith("http")) {
-      this.recipe.url = "http://" + this.recipe.url.trim();
-    }
+    const url = recipe.url?.trim() || "";
+    const isAlreadyNavigable =
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ||
+      /^(mailto|tel):/i.test(url) ||
+      url.startsWith("//");
+    this.recipeLinkUrl = !url || isAlreadyNavigable ? url : `http://${url}`;
 
-    if (this.recipe.notes && this.recipe.notes.length > 0) {
-      this.notes = this.recipeService
-        .parseNotes(this.recipe.notes)
-        .map((note) => ({
-          ...note,
-          htmlContent: linkifyHtml(note.htmlContent),
-        }));
-    }
-
+    this.labelGroupById = {};
     const groupIdsSet = new Set<string>();
-    for (const recipeLabel of this.recipe.recipeLabels) {
+    for (const recipeLabel of recipe.recipeLabels) {
       const labelGroup = recipeLabel.label.labelGroup;
       if (labelGroup) {
         groupIdsSet.add(labelGroup.id);
         this.labelGroupById[labelGroup.id] = labelGroup;
       }
     }
-    this.labelGroupIds = Array.from(groupIdsSet);
+    this.labelGroupIds = Array.from(groupIdsSet).sort((a, b) =>
+      this.labelGroupById[a].title.localeCompare(this.labelGroupById[b].title),
+    );
 
     this.applyScale();
 
@@ -215,19 +362,34 @@ export class RecipePage {
   recipeLabelsForGroupId(labelGroupId: string | null) {
     if (!this.recipe) return [];
 
-    return this.recipe.recipeLabels.filter(
-      (recipeLabel) => recipeLabel.label.labelGroupId === labelGroupId,
+    return this.recipe.recipeLabels
+      .filter((recipeLabel) => recipeLabel.label.labelGroupId === labelGroupId)
+      .sort((a, b) => a.label.title.localeCompare(b.label.title));
+  }
+
+  get isOwner() {
+    return !!this.recipe && this.recipe.userId === this.me()?.id;
+  }
+
+  openLabel(labelTitle: string) {
+    if (!this.isOwner) return;
+
+    this.navCtrl.navigateForward(
+      RouteMap.HomePage.getPath("main", { selectedLabels: [labelTitle] }),
+      {
+        state: {
+          showBack: true,
+        },
+      },
     );
   }
 
   async _loadSimilarRecipes() {
     if (!this.isLoggedIn) return;
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.recipes.getSimilarRecipes.query({
-        recipeIds: [this.recipeId],
-      }),
-    );
+    const response = await this.serverActionsService.recipes.getSimilarRecipes({
+      recipeIds: [this.recipeId],
+    });
     if (!response) return;
 
     for (const el of response) {
@@ -236,17 +398,6 @@ export class RecipePage {
       });
     }
     this.similarRecipes = response;
-  }
-
-  async _loadMyUserProfile() {
-    if (!this.isLoggedIn) return;
-
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.users.getMe.query(),
-    );
-    if (!response) return;
-
-    this.me = response;
   }
 
   updateRatingVisual() {
@@ -258,21 +409,27 @@ export class RecipePage {
   }
 
   async presentPopover(event: Event) {
+    if (!this.recipe) return;
+
     const popover = await this.popoverCtrl.create({
       component: RecipeDetailsPopoverPage,
       componentProps: {
         recipe: this.recipe,
-        me: this.me,
+        me: this.me(),
         isLoggedIn: this.isLoggedIn,
+        runAction: (action: RecipeDetailsPopoverStayOpenAction) =>
+          this.runPopoverAction(action),
       },
       event,
     });
 
     await popover.present();
 
-    const { data } = await popover.onWillDismiss();
+    const { data } = await popover.onWillDismiss<{
+      action?: RecipeDetailsPopoverActionTypes;
+    }>();
     if (!data || !data.action) return;
-    const action = data.action as RecipeDetailsPopoverActionTypes;
+    const action = data.action;
     switch (action) {
       case "updateWakeLock":
         const wlEnabled =
@@ -280,6 +437,10 @@ export class RecipePage {
             RecipeDetailsPreferenceKey.EnableWakeLock
           ];
         return wlEnabled ? this.setupWakeLock() : this.releaseWakeLock();
+      case "enterCookMode":
+        return this.enterCookMode();
+      case "newTimer":
+        return this.openNewTimer();
       case "addToShoppingList":
         return this.addRecipeToShoppingList();
       case "addToMealPlan":
@@ -294,10 +455,21 @@ export class RecipePage {
         return this.pinRecipe();
       case "edit":
         return this.editRecipe();
-      case "clone":
-        return this.cloneRecipe();
       case "authAndClone":
         return this.authAndClone();
+      case "publishToDiscover":
+        return this.publishToDiscover();
+      default:
+        const exhaustiveCheck: never = action;
+        throw new Error(`Unhandled action case: ${exhaustiveCheck}`);
+    }
+  }
+
+  private async runPopoverAction(action: RecipeDetailsPopoverStayOpenAction) {
+    switch (action) {
+      case "clone":
+        await this.cloneRecipe();
+        return;
       case "moveToMain":
         return this.moveToFolder("main");
       case "delete":
@@ -310,13 +482,44 @@ export class RecipePage {
     }
   }
 
-  instructionClicked(_: Event, instruction: ParsedInstruction, idx: number) {
+  async instructionClicked(
+    event: Event,
+    instruction: ParsedInstruction,
+    idx: number,
+  ) {
     if (instruction.isHeader) return;
+
+    const timer = getClickedInstructionTimer(event, instruction);
+    if (timer) {
+      const modal = await this.modalCtrl.create({
+        component: StartTimerComponent,
+        componentProps: {
+          durationSeconds: timer.seconds,
+          stepNumber: instruction.count,
+          recipeTitle: this.recipe?.title,
+        },
+        cssClass: "startTimerModal",
+      });
+      modal.present();
+      return;
+    }
 
     this.recipeCompletionTrackerService.toggleInstructionComplete(
       this.recipeId,
       idx,
     );
+  }
+
+  async openNewTimer() {
+    const modal = await this.modalCtrl.create({
+      component: StartTimerComponent,
+      componentProps: {
+        durationSeconds: 0,
+        recipeTitle: this.recipe?.title,
+      },
+      cssClass: "startTimerModal",
+    });
+    modal.present();
   }
 
   ingredientClicked(_: Event, ingredient: ParsedIngredient, idx: number) {
@@ -347,6 +550,10 @@ export class RecipePage {
       component: ScaleRecipeComponent,
       componentProps: {
         scale: this.scale.toString(),
+        unitSystem: this.unitSystem,
+        yieldText: this.recipe?.yield ?? null,
+        ingredients: this.ingredients ?? [],
+        decimalNotationMode: this.decimalNotationMode,
       },
       cssClass: "scaleRecipeModal",
     });
@@ -354,32 +561,114 @@ export class RecipePage {
     await modal.present();
     const { data } = await modal.onDidDismiss();
 
-    if (data?.scale) {
+    if (!data) return;
+
+    if (data.scale) {
       this.scale = data.scale;
       this.recipeCompletionTrackerService.setRecipeScale(
         this.recipeId,
         this.scale,
       );
-      this.applyScale();
     }
+    if (data.unitSystem) {
+      this.unitSystem = data.unitSystem;
+      this.recipeCompletionTrackerService.setRecipeUnitSystem(
+        this.recipeId,
+        this.unitSystem,
+      );
+    }
+    this.applyScale();
+  }
+
+  get scaleDisplay(): string {
+    return applyDecimalNotation(this.scale, this.decimalNotationMode);
   }
 
   applyScale() {
     if (!this.recipe) return;
 
-    this.ingredients = this.recipeService.parseIngredients(
-      this.recipe.ingredients,
-      this.scale,
+    const targetSystem =
+      this.unitSystem === "metric"
+        ? System.METRIC
+        : this.unitSystem === "imperial"
+          ? System.US
+          : undefined;
+
+    const decimalNotationMode = inferRecipeNotation(
+      this.recipe,
+      this.utilService.getCurrentLocale(),
     );
-    this.instructions = this.recipeService.parseInstructions(
+    this.decimalNotationMode = decimalNotationMode;
+
+    this.ingredients = parseIngredients(this.recipe.ingredients, this.scale, {
+      targetSystem,
+      decimalNotationMode,
+    });
+    this.instructions = parseInstructions(
       this.recipe.instructions,
       this.scale,
+      {
+        targetSystem,
+        decimalNotationMode,
+        images: this.getInlineImageRefs(),
+        detectTimers: this.timerService.isSupported,
+      },
     );
+    if (this.recipe.notes && this.recipe.notes.length > 0) {
+      this.notes = parseNotes(this.recipe.notes, this.scale, {
+        targetSystem,
+        decimalNotationMode,
+        images: this.getInlineImageRefs(),
+      }).map((note) => ({
+        ...note,
+        htmlContent: linkifyHtml(note.htmlContent),
+      }));
+    } else {
+      this.notes = undefined;
+    }
+  }
+
+  private getInlineImageRefs(): { url: string }[] {
+    if (!this.recipe) return [];
+    return [...this.recipe.recipeImages]
+      .sort((a, b) => a.order - b.order)
+      .map((ri) => ({ url: resolveStorageLocation(ri.image.location) }));
   }
 
   editRecipe() {
     this.navCtrl.navigateForward(
       RouteMap.EditRecipePage.getPath(this.recipeId),
+    );
+  }
+
+  async publishToDiscover() {
+    if (!this.recipe) return;
+
+    if (this.recipe.source?.trim() || this.recipe.url?.trim()) {
+      const header = await this.translate
+        .get("pages.publishDiscoverRecipe.ineligible.header")
+        .toPromise();
+      const message = await this.translate
+        .get("pages.publishDiscoverRecipe.ineligible.message")
+        .toPromise();
+      const okay = await this.translate.get("generic.okay").toPromise();
+
+      const alert = await this.alertCtrl.create({
+        header,
+        message,
+        buttons: [
+          {
+            text: okay,
+            role: "cancel",
+          },
+        ],
+      });
+      alert.present();
+      return;
+    }
+
+    this.navCtrl.navigateForward(
+      RouteMap.PublishDiscoverRecipePage.getPath(this.recipe.id),
     );
   }
 
@@ -404,25 +693,31 @@ export class RecipePage {
         },
         {
           text: del,
+          role: "destructive",
           cssClass: "alertDanger",
-          handler: () => {
-            this._deleteRecipe();
-          },
         },
       ],
     });
-    alert.present();
+    await alert.present();
+
+    const { role } = await alert.onDidDismiss();
+    if (role !== "destructive") return;
+
+    await this._deleteRecipe();
   }
 
   private async _deleteRecipe() {
     if (!this.recipe) return;
 
-    const loading = this.loadingService.start();
+    const recipeId = this.recipe.id;
+    const response = await this.deleting.run(() =>
+      this.serverActionsService.recipes.deleteRecipe({
+        id: recipeId,
+      }),
+    );
+    if (!response) return;
 
-    const response = await this.recipeService.delete(this.recipe.id);
-
-    loading.dismiss();
-    if (!response.success) return;
+    this.cookingToolbarService.unpinRecipe(this.recipe.id);
 
     this.navCtrl.navigateRoot(RouteMap.HomePage.getPath(this.recipe.folder));
   }
@@ -430,33 +725,12 @@ export class RecipePage {
   async setLastMadeToday() {
     if (!this.recipe) return;
 
-    const loading = this.loadingService.start();
-
     const lastMadeAt = dayjs().format("YYYY-MM-DD");
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.recipes.updateRecipe.mutate({
-        id: this.recipe.id,
-        title: this.recipe.title,
-        description: this.recipe.description,
-        yield: this.recipe.yield,
-        activeTime: this.recipe.activeTime,
-        totalTime: this.recipe.totalTime,
-        source: this.recipe.source,
-        url: this.recipe.url,
-        notes: this.recipe.notes,
-        ingredients: this.recipe.ingredients,
-        instructions: this.recipe.instructions,
-        rating: this.recipe.rating,
-        folder: this.recipe.folder as "main" | "inbox",
-        imageIds: this.recipe.recipeImages.map((ri) => ri.image.id),
-        labelIds: this.recipe.recipeLabels.map((rl) => rl.label.id),
-        lastMadeAt,
-      }),
-    );
-
-    loading.dismiss();
-
+    const response = await this.serverActionsService.recipes.updateRecipe({
+      id: this.recipe.id,
+      lastMadeAt,
+    });
     if (!response) return;
 
     this.recipe.lastMadeAt = lastMadeAt;
@@ -476,6 +750,7 @@ export class RecipePage {
       componentProps: {
         recipes: [this.recipe],
         scale: this.scale,
+        unitSystem: this.unitSystem,
       },
     });
 
@@ -499,6 +774,7 @@ export class RecipePage {
       componentProps: {
         recipe: this.recipe,
         scale: this.scale,
+        unitSystem: this.unitSystem,
       },
     });
 
@@ -510,78 +786,55 @@ export class RecipePage {
       component: ShareModalPage,
       componentProps: {
         recipe: this.recipe,
+        scale: this.scale,
+        unitSystem: this.unitSystem,
       },
     });
     shareModal.present();
   }
 
-  async moveToFolder(folderName: RecipeFolderName) {
+  async moveToFolder(folderName: "main" | "inbox") {
     if (!this.recipe) return;
 
-    const loading = this.loadingService.start();
-
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.recipes.updateRecipe.mutate({
-        id: this.recipe.id,
-        title: this.recipe.title,
-        description: this.recipe.description,
-        yield: this.recipe.yield,
-        activeTime: this.recipe.activeTime,
-        totalTime: this.recipe.totalTime,
-        source: this.recipe.source,
-        url: this.recipe.url,
-        notes: this.recipe.notes,
-        ingredients: this.recipe.ingredients,
-        instructions: this.recipe.instructions,
-        rating: this.recipe.rating,
+    const recipeId = this.recipe.id;
+    await this.movingToFolder.run(async () => {
+      const response = await this.serverActionsService.recipes.updateRecipe({
+        id: recipeId,
         folder: folderName,
-        labelIds: this.recipe.recipeLabels.map(
-          (recipeLabel) => recipeLabel.label.id,
-        ),
-        imageIds: this.recipe.recipeImages.map(
-          (recipeImage) => recipeImage.imageId,
-        ),
-      }),
-    );
+      });
+      if (!response) return;
 
-    loading.dismiss();
-    if (!response) return;
-
-    window.location.reload();
+      window.location.reload();
+    });
   }
 
   async cloneRecipe() {
     if (!this.recipe) return;
 
-    const loading = this.loadingService.start();
-
+    const recipe = this.recipe;
     const labelIds =
-      this.me?.id === this.recipe.id
-        ? this.recipe.recipeLabels.map((recipeLabel) => recipeLabel.label.id)
+      recipe.userId === this.me()?.id
+        ? recipe.recipeLabels.map((recipeLabel) => recipeLabel.label.id)
         : [];
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.recipes.createRecipe.mutate({
-        title: this.recipe.title,
-        description: this.recipe.description,
-        yield: this.recipe.yield,
-        activeTime: this.recipe.activeTime,
-        totalTime: this.recipe.totalTime,
-        source: this.recipe.source,
-        url: this.recipe.url,
-        notes: this.recipe.notes,
-        ingredients: this.recipe.ingredients,
-        instructions: this.recipe.instructions,
-        rating: this.recipe.rating,
-        folder: this.recipe.folder as "main" | "inbox",
+    const response = await this.cloning.run(() =>
+      this.serverActionsService.recipes.createRecipe({
+        title: recipe.title,
+        description: recipe.description,
+        yield: recipe.yield,
+        activeTime: recipe.activeTime,
+        totalTime: recipe.totalTime,
+        source: recipe.source,
+        url: recipe.url,
+        notes: decodeBasicHtmlEntities(recipe.notes),
+        ingredients: decodeBasicHtmlEntities(recipe.ingredients),
+        instructions: decodeBasicHtmlEntities(recipe.instructions),
+        rating: recipe.rating || null,
+        folder: recipe.folder as "main" | "inbox",
         labelIds,
-        imageIds: this.recipe.recipeImages.map(
-          (recipeImage) => recipeImage.imageId,
-        ),
+        imageIds: recipe.recipeImages.map((recipeImage) => recipeImage.imageId),
       }),
     );
-
-    loading.dismiss();
     if (!response) return false;
 
     this.navCtrl.navigateForward(RouteMap.RecipePage.getPath(response.id));
@@ -605,6 +858,8 @@ export class RecipePage {
 
   authAndClone() {
     this.goToAuth(() => {
+      if (!this.isLoggedIn) return;
+
       this.cloneRecipe().then(async (success) => {
         if (!success) return;
 
@@ -640,6 +895,7 @@ export class RecipePage {
 
     const imageViewerModal = await this.modalCtrl.create({
       component: ImageViewerComponent,
+      cssClass: "imageViewerModal",
       componentProps: {
         imageUrls: this.sortedRecipeImages().map(
           (recipeImage) => recipeImage.image.location,
@@ -667,6 +923,13 @@ export class RecipePage {
 
   openRecipe(recipeId: string, event?: MouseEvent | KeyboardEvent) {
     this.utilService.openRecipe(this.navCtrl, recipeId, event);
+  }
+
+  async enterCookMode() {
+    await this.fullscreenService.request();
+    this.navCtrl.navigateForward(
+      RouteMap.RecipePageCook.getPath(this.recipeId),
+    );
   }
 
   setupWakeLock() {

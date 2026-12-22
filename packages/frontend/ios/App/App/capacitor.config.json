@@ -2,7 +2,34 @@
   "appId": "com.recipesage.app",
   "appName": "RecipeSage",
   "bundledWebRuntime": false,
-  "npmClient": "npm",
+  "npmClient": "pnpm",
   "webDir": "www",
-  "cordova": {}
+  "cordova": {},
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": false,
+      "fadeOutDuration": 200
+    },
+    "SystemBars": {
+      "initialViewportFitValueHint": "cover"
+    }
+  },
+  "packageClassList": [
+    "KeepAwakePlugin",
+    "FirebaseMessagingPlugin",
+    "AppPlugin",
+    "CAPBrowserPlugin",
+    "CAPCameraPlugin",
+    "ClipboardPlugin",
+    "FilesystemPlugin",
+    "SharePlugin",
+    "SplashScreenPlugin",
+    "AppleSignInPlugin",
+    "FilePickerPlugin",
+    "NativeNavigationPlugin",
+    "NativePurchasesPlugin",
+    "FoldableBridgeViewController",
+    "FoldablePlugin",
+    "SendIntentPlugin"
+  ]
 }

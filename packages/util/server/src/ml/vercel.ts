@@ -2,35 +2,103 @@ import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import {
+  createGateway,
+  wrapLanguageModel,
+  type LanguageModel,
+  type LanguageModelMiddleware,
+  type Tool,
+} from "ai";
+import { config } from "../general/config";
+import { jsonSchemaInPromptMiddleware } from "./jsonSchemaInPromptMiddleware";
 
-export const aiProvider = (() => {
+const reasoningMiddleware = (
+  disableReasoning: boolean | undefined,
+): LanguageModelMiddleware => ({
+  transformParams: async ({ params }) => ({
+    ...params,
+    reasoning: disableReasoning ? "none" : params.reasoning,
+  }),
+});
+
+const standardMiddleware = (disableReasoning: boolean | undefined) => [
+  reasoningMiddleware(disableReasoning),
+  jsonSchemaInPromptMiddleware,
+];
+
+export const aiProvider: (
+  modelId: string,
+  options?: {
+    requireParameters?: boolean;
+    disableReasoning?: boolean;
+  },
+) => LanguageModel = (() => {
   const commonConfig = {
     apiKey: process.env.AI_API_KEY || "selfhost-invalid-placeholder",
     baseURL: process.env.AI_API_BASE_URL || undefined,
   };
-  const provider = process.env.AI_PROVIDER;
-  switch (process.env.AI_PROVIDER || "openai") {
+  switch (config.ai.provider) {
     case "openrouter": {
-      return createOpenRouter(commonConfig);
+      const provider = createOpenRouter(commonConfig);
+      return (modelId, options) =>
+        wrapLanguageModel({
+          model: provider(modelId, {
+            provider: {
+              require_parameters: options?.requireParameters,
+            },
+            reasoning: options?.disableReasoning
+              ? { effort: "none" }
+              : undefined,
+          }),
+          middleware: jsonSchemaInPromptMiddleware,
+        });
+    }
+    case "vercel": {
+      const provider = createGateway(commonConfig);
+      return (modelId, options) =>
+        wrapLanguageModel({
+          model: provider(modelId),
+          middleware: standardMiddleware(options?.disableReasoning),
+        });
     }
     case "google": {
-      return createGoogleGenerativeAI(commonConfig);
+      const provider = createGoogleGenerativeAI(commonConfig);
+      return (modelId, options) =>
+        wrapLanguageModel({
+          model: provider(modelId),
+          middleware: standardMiddleware(options?.disableReasoning),
+        });
     }
     case "openai": {
-      return createOpenAI(commonConfig);
+      const provider = createOpenAI(commonConfig);
+      return (modelId, options) =>
+        wrapLanguageModel({
+          model: provider(modelId),
+          middleware: standardMiddleware(options?.disableReasoning),
+        });
     }
     case "anthropic": {
-      return createAnthropic(commonConfig);
+      const provider = createAnthropic(commonConfig);
+      return (modelId, options) =>
+        wrapLanguageModel({
+          model: provider(modelId),
+          middleware: standardMiddleware(options?.disableReasoning),
+        });
     }
     default: {
-      throw new Error(`Unsupported AI provider: ${provider}`);
+      throw new Error(`Unsupported AI provider: ${config.ai.provider}`);
     }
   }
 })();
 
-export const aiProviderNativeTools = (() => {
-  switch (process.env.AI_PROVIDER || "openai") {
+export const aiProviderNativeTools: { web_search: Tool | undefined } = (() => {
+  switch (config.ai.provider) {
     case "openrouter": {
+      return {
+        web_search: undefined,
+      };
+    }
+    case "vercel": {
       return {
         web_search: undefined,
       };
@@ -59,7 +127,3 @@ export const aiProviderNativeTools = (() => {
     }
   }
 })();
-
-export const AI_MODEL_HIGH = process.env.AI_MODEL_HIGH || "gpt-5";
-export const AI_MODEL_LOW = process.env.AI_MODEL_LOW || "gpt-5-mini";
-export const AI_MODEL_OCR = process.env.AI_MODEL_OCR || "gpt-5-mini";

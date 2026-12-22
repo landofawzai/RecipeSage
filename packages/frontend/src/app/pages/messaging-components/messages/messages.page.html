@@ -1,46 +1,80 @@
-<ion-header>
+<ion-header [translucent]="true">
   <ion-toolbar color="nav">
     <ion-buttons slot="start">
-      <ion-menu-button></ion-menu-button>
+      @if (!showBack) {
+        <ion-menu-button></ion-menu-button>
+      }
+      @if (showBack) {
+        <ion-back-button [defaultHref]="defaultBackHref"></ion-back-button>
+      }
     </ion-buttons>
 
     <ion-title> {{ "pages.messages.title" | translate }} </ion-title>
+
+    @if (isNativeIOS) {
+      <ion-buttons slot="end">
+        <ion-button (click)="newThread()">
+          <ion-icon name="add-outline" slot="icon-only"></ion-icon>
+        </ion-button>
+      </ion-buttons>
+    }
   </ion-toolbar>
 </ion-header>
 
-<ion-content>
-  <ion-refresher slot="fixed" (ionRefresh)="refresh($event)">
-    <ion-refresher-content></ion-refresher-content>
-  </ion-refresher>
-  <ion-list>
-    @for (thread of threads; track thread) {
-      <ion-item class="thread" (click)="openThread(thread)" button>
-        <ion-icon name="chatbox" slot="start"></ion-icon>
-        <ion-label>
-          <h2>{{ thread.otherUser.name }}</h2>
-          <p>
-            @if (thread.messages[0].fromUser.id === thread.otherUser.id) {
-              <b> {{ "pages.messages.history.you" | translate }} </b>
-            }
-            @if (thread.messages[0].fromUser.id !== thread.otherUser.id) {
-              <b> {{ thread.messages[0].fromUser.name }} </b>
-            }
-            :
-            @if (thread.messages[0].recipe) {
-              <span>{{ "pages.messages.history.sentRecipe" | translate }}</span>
-            }
-            @if (!thread.messages[0].recipe) {
-              <span>{{ thread.messages[0].body }}</span>
-            }
-          </p>
-          <p>{{ prettyDate(thread.messages[0].updatedAt) }}</p>
-        </ion-label>
-      </ion-item>
+<ion-content [fullscreen]="true">
+  <div class="page-wrapper">
+    @if (isNotificationsCapable() && !isNotificationsEnabled()) {
+      <div class="ion-text-center ion-padding">
+        <b class="notificationWarning">{{
+          "pages.messages.warning" | translate
+        }}</b>
+        {{ "pages.messages.notificationsRequired" | translate }}<br />
+        <a
+          href="https://support.google.com/chrome/answer/114662?visit_id=1-636632909352922358-846594632&rd=1"
+          target="_blank"
+        >
+          {{ "pages.messages.notificationsInstructions" | translate }}
+        </a>
+      </div>
+    }
+
+    @if (threads.length && !loading) {
+      <ion-list>
+        @for (thread of threads; track thread.otherUser.id) {
+          <ion-item class="thread" (click)="openThread(thread)" button>
+            <ion-icon name="chatbox-outline" slot="start"></ion-icon>
+            <ion-label>
+              <h2>{{ thread.otherUser.name }}</h2>
+              @if (thread.latestMessage; as latestMessage) {
+                <p>
+                  @if (latestMessage.fromUserId !== thread.otherUser.id) {
+                    @if (latestMessage.recipe) {
+                      {{ "pages.messages.history.youSentRecipe" | translate }}
+                    } @else {
+                      {{
+                        "pages.messages.history.youSaid"
+                          | translate: { message: latestMessage.body }
+                      }}
+                    }
+                  } @else {
+                    @if (latestMessage.recipe) {
+                      {{ "pages.messages.history.sentRecipe" | translate }}
+                    } @else {
+                      {{ latestMessage.body }}
+                    }
+                  }
+                </p>
+                <p>{{ prettyDate(latestMessage.updatedAt) }}</p>
+              }
+            </ion-label>
+          </ion-item>
+        }
+      </ion-list>
     }
     @if (threads.length === 0 && !loading) {
       <null-state>
         <ion-icon
-          name="chatbox"
+          name="chatbox-outline"
           class="big-icon"
           virtualSlot="header"
         ></ion-icon>
@@ -52,26 +86,20 @@
         </ion-label>
       </null-state>
     }
-  </ion-list>
-
-  <ion-fab vertical="bottom" horizontal="end" slot="fixed">
-    <ion-fab-button (click)="newThread()" color="primary">
-      <ion-icon name="add"></ion-icon>
-    </ion-fab-button>
-  </ion-fab>
-
-  @if (isNotificationsCapable() && !isNotificationsEnabled()) {
-    <ion-footer class="ion-text-center ion-padding">
-      <b class="notificationWarning">{{
-        "pages.messages.warning" | translate
-      }}</b>
-      {{ "pages.messages.notificationsRequired" | translate }}<br />
-      <a
-        href="https://support.google.com/chrome/answer/114662?visit_id=1-636632909352922358-846594632&rd=1"
-        target="_blank"
-      >
-        {{ "pages.messages.notificationsInstructions" | translate }}
-      </a>
-    </ion-footer>
+    @if (loading && !threads.length) {
+      <null-state loading>
+        <ion-spinner virtualSlot="header"></ion-spinner>
+        <ion-label virtualSlot="body">
+          <p>{{ "pages.messages.loading" | translate }}</p>
+        </ion-label>
+      </null-state>
+    }
+  </div>
+  @if (!isNativeIOS) {
+    <ion-fab vertical="bottom" horizontal="end" slot="fixed">
+      <ion-fab-button (click)="newThread()" color="primary">
+        <ion-icon name="add-outline"></ion-icon>
+      </ion-fab-button>
+    </ion-fab>
   }
 </ion-content>

@@ -1,4 +1,10 @@
-import { Component, inject, Input } from "@angular/core";
+import {
+  Component,
+  inject,
+  Input,
+  ChangeDetectionStrategy,
+  OnInit,
+} from "@angular/core";
 import {
   NavController,
   ModalController,
@@ -6,36 +12,98 @@ import {
   PopoverController,
 } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
+import dayjs from "dayjs";
 
-import { LoadingService } from "~/services/loading.service";
-import { RouteMap } from "~/services/util.service";
-import { PreferencesService } from "~/services/preferences.service";
-import { MealPlanPreferenceKey } from "@recipesage/util/shared";
+import { RouteMap, UtilService } from "../../../services/util.service";
+import { PreferencesService } from "../../../services/preferences.service";
+import {
+  GlobalPreferenceKey,
+  MealPlanPreferenceKey,
+  MealPlanViewTypeOptions,
+} from "@recipesage/util/shared";
 import { ICalMealPlanModalPage } from "../ical-meal-plan-modal/ical-meal-plan-modal.page";
-import { TRPCService } from "../../../services/trpc.service";
+import { ServerActionsService } from "../../../services/server-actions.service";
+import { createBusyState } from "../../../utils/createBusyState";
+import { preventPopoverBackdropDismissWhileBusy } from "../../../utils/preventPopoverBackdropDismissWhileBusy";
 import { UpdateMealPlanModalPage } from "../update-meal-plan-modal/update-meal-plan-modal.page";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
+import {
+  PrintTokenService,
+  type PrintableResource,
+} from "../../../services/print-token.service";
 import type { MealPlanSummary } from "@recipesage/prisma";
+import {
+  IonList,
+  IonListHeader,
+  IonItem,
+  IonSelect,
+  IonSelectOption,
+  IonLabel,
+  IonIcon,
+  IonSpinner,
+} from "@ionic/angular";
+import {
+  cartOutline,
+  copyOutline,
+  cutOutline,
+  nutritionOutline,
+  pencilOutline,
+  pinOutline,
+  printOutline,
+  shareOutline,
+  trashOutline,
+} from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "page-meal-plan-popover",
   templateUrl: "meal-plan-popover.page.html",
   styleUrls: ["meal-plan-popover.page.scss"],
-  imports: [...SHARED_UI_IMPORTS],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    IonList,
+    IonListHeader,
+    IonItem,
+    IonSelect,
+    IonSelectOption,
+    IonLabel,
+    IonIcon,
+    IonSpinner,
+  ],
 })
-export class MealPlanPopoverPage {
+export class MealPlanPopoverPage implements OnInit {
+  constructor() {
+    addIcons({
+      cartOutline,
+      copyOutline,
+      cutOutline,
+      nutritionOutline,
+      pencilOutline,
+      pinOutline,
+      printOutline,
+      shareOutline,
+      trashOutline,
+    });
+
+    preventPopoverBackdropDismissWhileBusy(() => this.deleting.busy());
+  }
+
   private popoverCtrl = inject(PopoverController);
   private modalCtrl = inject(ModalController);
   private translate = inject(TranslateService);
   private navCtrl = inject(NavController);
   private preferencesService = inject(PreferencesService);
-  private loadingService = inject(LoadingService);
-  private trpcService = inject(TRPCService);
+  private serverActionsService = inject(ServerActionsService);
   private alertCtrl = inject(AlertController);
+  private utilService = inject(UtilService);
+  private printTokenService = inject(PrintTokenService);
 
   preferences = this.preferencesService.preferences;
   preferenceKeys = MealPlanPreferenceKey;
+  viewTypeOptions = MealPlanViewTypeOptions;
+  deleting = createBusyState();
 
   @Input({
     required: true,
@@ -49,6 +117,26 @@ export class MealPlanPopoverPage {
     required: true,
   })
   isOwner!: boolean;
+  @Input() setReference?: (reference: string) => void;
+  @Input() calendarCenter?: Date;
+  @Input() viewType?: string;
+
+  loadingPrintToken = createBusyState();
+
+  get printableResource(): PrintableResource {
+    return {
+      resourceType: "MEAL_PLAN",
+      resourceId: this.mealPlanId,
+    };
+  }
+
+  async ngOnInit() {
+    await this.loadingPrintToken.run(() =>
+      this.printTokenService.fetchPrintToken(this.printableResource, {
+        "*": () => {},
+      }),
+    );
+  }
 
   savePreferences() {
     this.preferencesService.save();
@@ -74,9 +162,50 @@ export class MealPlanPopoverPage {
     this.dismiss();
   }
 
+  async print() {
+    let printToken = this.printTokenService.getValidPrintToken(
+      this.printableResource,
+    );
+    if (!printToken) {
+      printToken = await this.loadingPrintToken.run(() =>
+        this.printTokenService.fetchPrintToken(this.printableResource),
+      );
+      if (!printToken) return;
+    }
+
+    const viewType =
+      this.viewType || this.preferences[MealPlanPreferenceKey.ViewType];
+
+    window.open(
+      this.utilService.generatePrintMealPlanURL(this.mealPlanId, {
+        viewType,
+        calendarMonth: this.calendarCenter
+          ? this.calendarCenter.getMonth() + 1
+          : undefined,
+        calendarYear: this.calendarCenter
+          ? this.calendarCenter.getFullYear()
+          : undefined,
+        startOfWeek:
+          this.preferences[MealPlanPreferenceKey.StartOfWeek] || undefined,
+        preferredLanguage:
+          this.preferences[GlobalPreferenceKey.Language] || undefined,
+        today: dayjs().format("YYYY-MM-DD"),
+        printToken,
+      }),
+    );
+
+    this.dismiss();
+  }
+
   bulkAddToShoppingList() {
     this.popoverCtrl.dismiss({
       bulkAddToShoppingList: true,
+    });
+  }
+
+  calculateNutrition() {
+    this.popoverCtrl.dismiss({
+      calculateNutrition: true,
     });
   }
 
@@ -134,25 +263,32 @@ export class MealPlanPopoverPage {
         },
         {
           text: this.isOwner ? delOwner : delCollaborator,
+          role: "destructive",
           cssClass: "alertDanger",
-          handler: () => {
-            this._deleteMealPlan();
-          },
         },
       ],
     });
-    alert.present();
+    await alert.present();
+    const { role } = await alert.onDidDismiss();
+
+    if (role === "destructive") await this._deleteMealPlan();
   }
 
   async _deleteMealPlan() {
-    const loading = this.loadingService.start();
+    const result = await this.deleting.run(() => {
+      const reference = crypto.randomUUID();
+      this.setReference?.(reference);
 
-    const result = await this.trpcService.handle(
-      this.trpcService.trpc.mealPlans.deleteMealPlan.mutate({
-        id: this.mealPlanId,
-      }),
-    );
-    loading.dismiss();
+      return this.isOwner
+        ? this.serverActionsService.mealPlans.deleteMealPlan({
+            id: this.mealPlanId,
+            reference,
+          })
+        : this.serverActionsService.mealPlans.detachMealPlan({
+            id: this.mealPlanId,
+            reference,
+          });
+    });
     if (!result) return;
 
     this.popoverCtrl.dismiss();
@@ -163,7 +299,7 @@ export class MealPlanPopoverPage {
     const modal = await this.modalCtrl.create({
       component: UpdateMealPlanModalPage,
       componentProps: {
-        mealPlanId: this.mealPlanId,
+        mealPlan: this.mealPlan,
       },
     });
 

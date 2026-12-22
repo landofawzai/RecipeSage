@@ -1,0 +1,75 @@
+{
+  "name": "cli",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/cli/src",
+  "projectType": "application",
+  "targets": {
+    "build": {
+      "executor": "@nx/esbuild:esbuild",
+      "outputs": ["{options.outputPath}"],
+      "defaultConfiguration": "production",
+      "dependsOn": ["util-shared:build", "util-server:build"],
+      "options": {
+        "platform": "node",
+        "outputPath": "dist/apps/cli",
+        "format": ["cjs"],
+        "bundle": true,
+        "minify": true,
+        "external": [
+          "@sentry/profiling-node",
+          "pdfmake",
+          "yauzl-promise",
+          "bullmq",
+          "sharp",
+          "ai",
+          "@ai-sdk/*"
+        ],
+        "excludeFromExternal": ["switch-chinese"],
+        "main": "packages/cli/src/main.ts",
+        "tsConfig": "packages/cli/tsconfig.json",
+        "generatePackageJson": true,
+        "esbuildConfig": "packages/cli/esbuild.config.js",
+        "assets": [
+          {
+            "glob": "*",
+            "input": "packages/cli/src/seeders/exampleRecipeImages/",
+            "output": "./assets/exampleRecipeImages/"
+          }
+        ]
+      },
+      "configurations": {
+        "development": {
+          "skipTypeCheck": true,
+          "watch": true
+        },
+        "production": {}
+      }
+    },
+    "serve": {
+      "executor": "@nx/js:node",
+      "defaultConfiguration": "development",
+      "options": {
+        "buildTarget": "cli:build"
+      },
+      "configurations": {
+        "development": {
+          "buildTarget": "cli:build:development"
+        },
+        "production": {
+          "buildTarget": "cli:build:production"
+        }
+      }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/cli",
+        "commands": [
+          "tsc --project tsconfig.app.json --noEmit",
+          "tsc --project tsconfig.spec.json --noEmit"
+        ],
+        "parallel": true
+      }
+    }
+  }
+}

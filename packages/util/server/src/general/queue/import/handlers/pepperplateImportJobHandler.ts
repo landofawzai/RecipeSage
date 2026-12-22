@@ -1,15 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import type { JobSummary } from "@recipesage/prisma";
-import { type JobMeta } from "@recipesage/prisma";
+import type { ImportJobSummary } from "@recipesage/prisma";
+
 import type { StandardizedRecipeImportEntry } from "../../../../db/index";
 import { importJobFinishCommon } from "../../../index";
 import fetch from "node-fetch";
 import xmljs from "xml-js";
-import type { JobQueueItem } from "../../JobQueueItem";
+import type { StandardJobQueueItem } from "../../JobQueueItem";
 import { ImportBadCredentialsError } from "../../../jobs/jobErrors";
 import { debounceJobUpdateProgress } from "../../../jobs/updateJobProgress";
 import { IMPORT_JOB_STEP_COUNT } from "../processImportJob";
+import { xmlNodeToArray } from "./shared/xmlNodeToArray";
 
 function escapeXml(str: string): string {
   return str
@@ -21,10 +22,10 @@ function escapeXml(str: string): string {
 }
 
 export async function pepperplateImportJobHandler(
-  job: JobSummary,
-  queueItem: JobQueueItem,
+  job: ImportJobSummary,
+  queueItem: StandardJobQueueItem,
 ): Promise<void> {
-  const jobMeta = job.meta as JobMeta;
+  const jobMeta = job.meta;
   const importLabels = jobMeta.importLabels || [];
 
   if (!queueItem.credentials) {
@@ -107,17 +108,16 @@ export async function pepperplateImportJobHandler(
       xmljs.xml2json(syncResponseText, { compact: true, spaces: 4 }),
     );
 
-    syncToken =
-      recipeJson["soap:Envelope"]["soap:Body"]["RetrieveRecipesResponse"][
+    const retrieveResult =
+      recipeJson["soap:Envelope"]?.["soap:Body"]?.["RetrieveRecipesResponse"]?.[
         "RetrieveRecipesResult"
-      ]["SynchronizationToken"]._text;
+      ] || {};
 
-    const items =
-      recipeJson["soap:Envelope"]["soap:Body"]["RetrieveRecipesResponse"][
-        "RetrieveRecipesResult"
-      ]["Items"]["RecipeSync"];
+    syncToken = (retrieveResult["SynchronizationToken"] || {})._text;
 
-    if (items && items.length > 0) {
+    const items = xmlNodeToArray((retrieveResult["Items"] || {})["RecipeSync"]);
+
+    if (items.length > 0) {
       pepperplateRecipes.push(...items);
     } else {
       break;
@@ -133,12 +133,6 @@ export async function pepperplateImportJobHandler(
     return (pepperRecipe.Delete || {})._text !== "true";
   });
 
-  const objToArr = (item: any) => {
-    if (!item) return [];
-    if (item.length || item.length === 0) return item;
-    return [item];
-  };
-
   const onProgress = debounceJobUpdateProgress({
     jobId: job.id,
     userId: job.userId,
@@ -148,7 +142,7 @@ export async function pepperplateImportJobHandler(
   let processedCount = 0;
   // Process each recipe
   for (const pepperRecipe of pepperplateRecipes) {
-    const ingredientGroups = objToArr(
+    const ingredientGroups = xmlNodeToArray(
       (pepperRecipe.Ingredients || {}).IngredientSyncGroup,
     );
 
@@ -163,7 +157,7 @@ export async function pepperplateImportJobHandler(
         if (ingredientGroup.Title && ingredientGroup.Title._text) {
           ingredients.push(`[${ingredientGroup.Title._text}]`);
         }
-        const innerIngredients = objToArr(
+        const innerIngredients = xmlNodeToArray(
           (ingredientGroup.Ingredients || {}).IngredientSync,
         )
           .sort(
@@ -175,7 +169,7 @@ export async function pepperplateImportJobHandler(
             (
               ((ingredient.Quantity || {})._text || "") +
               " " +
-              ingredient.Text._text
+              ((ingredient.Text || {})._text || "")
             ).trim(),
           )
           .join("\r\n");
@@ -183,7 +177,7 @@ export async function pepperplateImportJobHandler(
       })
       .join("\r\n");
 
-    const directionGroups = objToArr(
+    const directionGroups = xmlNodeToArray(
       (pepperRecipe.Directions || {}).DirectionSyncGroup,
     );
 
@@ -198,7 +192,7 @@ export async function pepperplateImportJobHandler(
         if (directionGroup.Title && directionGroup.Title._text) {
           directions.push(`[${directionGroup.Title._text}]`);
         }
-        const innerDirections = objToArr(
+        const innerDirections = xmlNodeToArray(
           (directionGroup.Directions || {}).DirectionSync,
         )
           .sort(
@@ -206,7 +200,7 @@ export async function pepperplateImportJobHandler(
               parseInt((a.DisplayOrder || {})._text || 0, 10) -
               parseInt((b.DisplayOrder || {})._text || 0, 10),
           )
-          .map((direction: any) => direction.Text._text)
+          .map((direction: any) => (direction.Text || {})._text || "")
           .join("\r\n");
         return [...directions, innerDirections].join("\r\n");
       })
@@ -216,7 +210,7 @@ export async function pepperplateImportJobHandler(
 
     standardizedRecipeImportInput.push({
       recipe: {
-        title: pepperRecipe.Title._text,
+        title: (pepperRecipe.Title || {})._text || "",
         description: (pepperRecipe.Description || {})._text || "",
         notes: (pepperRecipe.Note || {})._text || "",
         ingredients: finalIngredients || "",
@@ -232,9 +226,9 @@ export async function pepperplateImportJobHandler(
         folder: "main",
       },
       labels: [
-        ...objToArr((pepperRecipe.Tags || {}).TagSync).map(
-          (tag: any) => tag.Text._text,
-        ),
+        ...xmlNodeToArray((pepperRecipe.Tags || {}).TagSync)
+          .map((tag: any) => (tag.Text || {})._text || "")
+          .filter((tag: string) => tag),
         ...importLabels,
       ],
       images: imageUrl ? [imageUrl] : [],

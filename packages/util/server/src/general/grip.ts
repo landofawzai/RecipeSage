@@ -1,44 +1,79 @@
-import { WebSocketMessageFormat } from "@fanoutio/grip";
-import { ServeGrip } from "@fanoutio/serve-grip";
-import { config } from "./config";
-import * as Sentry from "@sentry/node";
+import { Publisher, WebSocketMessageFormat } from "@fanoutio/grip";
+import { ServeGrip } from "@fanoutio/serve-grip/node";
+import { config, Environment } from "./config";
 import { metrics } from "./metrics";
 
+const fetchWithoutContentLength: typeof fetch = (input, init) => {
+  const headers = new Headers(init?.headers);
+  headers.delete("Content-Length");
+
+  return fetch(input, {
+    ...init,
+    headers,
+  });
+};
+
 export const serveGrip = new ServeGrip({
-  grip: [
+  grip: new Publisher(
+    [
+      {
+        control_uri: config.grip.url,
+        key: config.grip.key,
+      },
+    ],
     {
-      control_uri: config.grip.url,
-      key: config.grip.key,
+      fetch: fetchWithoutContentLength,
     },
-  ],
+  ),
 });
 
-export enum WSBoardcastEventType {
+export enum WSBroadcastEventType {
   MealPlanUpdated = "mealplan:updated",
   ShoppingListUpdated = "shoppinglist:updated",
   JobUpdated = "job:updated",
+  MessageReceived = "messages:new",
+  FriendshipsUpdated = "friendships:updated",
 }
 
-export type WSBoardcastEventData = {
-  [WSBoardcastEventType.MealPlanUpdated]: {
+type MessageUser = {
+  id: string;
+  name: string | null;
+  handle: string | null;
+};
+
+export type WSBroadcastEventData = {
+  [WSBroadcastEventType.MealPlanUpdated]: {
     reference: string;
     mealPlanId: string;
   };
-  [WSBoardcastEventType.ShoppingListUpdated]: {
+  [WSBroadcastEventType.ShoppingListUpdated]: {
     reference: string;
     shoppingListId: string;
   };
-  [WSBoardcastEventType.JobUpdated]: {
+  [WSBroadcastEventType.JobUpdated]: {
     jobId: string;
   };
+  [WSBroadcastEventType.MessageReceived]: {
+    id: string;
+    body: string;
+    otherUser: MessageUser;
+    fromUser: MessageUser;
+    toUser: MessageUser;
+    recipe?: {
+      id: string;
+      title: string;
+      images: { location: string }[];
+    };
+  };
+  [WSBroadcastEventType.FriendshipsUpdated]: Record<string, never>;
 };
 
-export const broadcastWSEvent = async function <T extends WSBoardcastEventType>(
+export const broadcastWSEvent = async function <T extends WSBroadcastEventType>(
   channel: string,
   type: T,
-  data: WSBoardcastEventData[T],
+  data: WSBroadcastEventData[T],
 ) {
-  if (process.env.NODE_ENV === "test") return;
+  if (config.environment === Environment.Test) return;
 
   const body = {
     type: type,
@@ -57,11 +92,14 @@ export const broadcastWSEvent = async function <T extends WSBoardcastEventType>(
 };
 
 export const broadcastWSEventIgnoringErrors = async function <
-  T extends WSBoardcastEventType,
->(channel: string, type: T, data: WSBoardcastEventData[T]) {
+  T extends WSBroadcastEventType,
+>(channel: string, type: T, data: WSBroadcastEventData[T]) {
   try {
     await broadcastWSEvent(channel, type, data);
   } catch (e) {
-    Sentry.captureException(e);
+    metrics.websocketBroadcastFailed.inc({
+      message_type: type,
+    });
+    console.warn(e);
   }
 };

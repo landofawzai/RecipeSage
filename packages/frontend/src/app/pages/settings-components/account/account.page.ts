@@ -1,9 +1,13 @@
-import { Component, inject } from "@angular/core";
+import {
+  Component,
+  inject,
+  signal,
+  ChangeDetectionStrategy,
+} from "@angular/core";
 import { AlertController, NavController } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
 import dayjs from "dayjs";
 
-import { LoadingService } from "../../../services/loading.service";
 import {
   UtilService,
   RouteMap,
@@ -11,36 +15,85 @@ import {
 } from "../../../services/util.service";
 import { CapabilitiesService } from "../../../services/capabilities.service";
 import { getQueryParam } from "../../../utils/queryParams";
-import { TRPCService } from "../../../services/trpc.service";
+import { ServerActionsService } from "../../../services/server-actions.service";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@recipesage/trpc";
+
+type RouterOutputs = inferRouterOutputs<AppRouter>;
 import { appIdbStorageManager } from "../../../utils/appIdbStorageManager";
+import { createBusyState } from "../../../utils/createBusyState";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
+import { NullStateComponent } from "../../../components/null-state/null-state.component";
+import { LoadErrorComponent } from "../../../components/load-error/load-error.component";
+import {
+  IonHeader,
+  IonToolbar,
+  IonButtons,
+  IonBackButton,
+  IonTitle,
+  IonContent,
+  IonItem,
+  IonLabel,
+  IonList,
+  IonListHeader,
+  IonItemGroup,
+  IonNote,
+  IonInput,
+  IonButton,
+  IonSpinner,
+} from "@ionic/angular";
 
 @Component({
   standalone: true,
   selector: "page-account",
   templateUrl: "account.page.html",
   styleUrls: ["account.page.scss"],
-  imports: [...SHARED_UI_IMPORTS],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    NullStateComponent,
+    LoadErrorComponent,
+    IonHeader,
+    IonToolbar,
+    IonButtons,
+    IonBackButton,
+    IonTitle,
+    IonContent,
+    IonItem,
+    IonLabel,
+    IonList,
+    IonListHeader,
+    IonItemGroup,
+    IonNote,
+    IonInput,
+    IonButton,
+    IonSpinner,
+  ],
 })
 export class AccountPage {
   private navCtrl = inject(NavController);
   private translate = inject(TranslateService);
   private alertCtrl = inject(AlertController);
   private utilService = inject(UtilService);
-  private loadingService = inject(LoadingService);
-  private trpcService = inject(TRPCService);
+  private serverActionsService = inject(ServerActionsService);
   private capabilitiesService = inject(CapabilitiesService);
 
   defaultBackHref: string = RouteMap.SettingsPage.getPath();
   contributePath: string = RouteMap.ContributePage.getPath();
 
-  me: Awaited<
-    ReturnType<typeof this.trpcService.trpc.users.getMe.query>
-  > | null = null;
+  me = signal<RouterOutputs["users"]["getMe"] | undefined>(undefined);
+  private resetToken = getQueryParam("token");
 
-  myStats: Awaited<
-    ReturnType<typeof this.trpcService.trpc.users.getMyStats.query>
-  > | null = null;
+  myStats: RouterOutputs["users"]["getMyStats"] | null = null;
+
+  myCreditUsage: RouterOutputs["users"]["getMyCreditUsage"] | null = null;
+
+  loading = true;
+  savingName = createBusyState();
+  savingEmail = createBusyState();
+  savingPassword = createBusyState();
+  deletingAllRecipes = createBusyState();
+  deletingAccount = createBusyState();
 
   name = "";
   nameChanged = false;
@@ -60,23 +113,23 @@ export class AccountPage {
   > = {};
 
   constructor() {
-    const resetToken = getQueryParam("token");
-    if (resetToken) localStorage.setItem("token", resetToken);
+    if (this.resetToken) localStorage.setItem("token", this.resetToken);
 
-    const loading = this.loadingService.start();
+    this.load();
+  }
 
-    Promise.all([
-      this.trpcService.handle(this.trpcService.trpc.users.getMe.query()),
-      this.trpcService.handle(this.trpcService.trpc.users.getMyStats.query()),
+  async load() {
+    this.loading = true;
+
+    const [me, myStats, myCreditUsage] = await Promise.all([
+      this.serverActionsService.users.getMe(),
+      this.serverActionsService.users.getMyStats(),
+      this.serverActionsService.users.getMyCreditUsage(),
       this.capabilitiesService.updateCapabilities(),
-    ]).then(async ([me, myStats]) => {
-      loading.dismiss();
+    ]);
 
-      if (!me || !myStats) return;
-
-      this.me = me;
-
-      if (resetToken) {
+    if (me) {
+      if (this.resetToken) {
         const lastUserId = await appIdbStorageManager.getLastSessionUserId();
         if (lastUserId !== me.id) {
           await appIdbStorageManager.deleteAllData();
@@ -84,32 +137,41 @@ export class AccountPage {
         await appIdbStorageManager.setSession({
           userId: me.id,
           email: me.email,
-          token: resetToken,
+          token: this.resetToken,
         });
+        this.resetToken = undefined;
       }
 
       this.name = me.name;
       this.email = me.email;
+      this.me.set(me);
+    }
+    if (myStats) this.myStats = myStats;
+    if (myCreditUsage) this.myCreditUsage = myCreditUsage;
 
-      this.myStats = myStats;
+    this.buildCapabilitySubscriptions();
+    this.loading = false;
+  }
 
-      Object.entries(this.capabilitiesService.capabilities).map(
-        ([name, enabled]) => {
-          this.capabilitySubscriptions[name] = {
-            enabled,
-            expired: this.getExpiryForCapability(name).expired,
-            expires: this.getExpiryForCapability(name).expires,
-          };
-        },
-      );
-    });
+  buildCapabilitySubscriptions() {
+    Object.entries(this.capabilitiesService.capabilities).forEach(
+      ([name, enabled]) => {
+        const expiry = this.getExpiryForCapability(name);
+        this.capabilitySubscriptions[name] = {
+          enabled,
+          expired: expiry.expired,
+          expires: expiry.expires,
+        };
+      },
+    );
   }
 
   getSubscriptionForCapability(capabilityName: string) {
-    if (!this.me || !this.me.subscriptions) return null;
+    const me = this.me();
+    if (!me || !me.subscriptions) return null;
 
     try {
-      const matchingSubscriptions = this.me.subscriptions
+      const matchingSubscriptions = me.subscriptions
         .filter((subscription) =>
           subscription.capabilities.includes(
             capabilityName as (typeof subscription.capabilities)[0],
@@ -118,7 +180,7 @@ export class AccountPage {
         .sort((a, b) => {
           if (a.expires == null) return -1;
           if (b.expires == null) return 1;
-          return new Date(a.expires).getTime() - new Date(b.expires).getTime();
+          return new Date(b.expires).getTime() - new Date(a.expires).getTime();
         });
       if (matchingSubscriptions) return matchingSubscriptions[0];
     } catch (e) {
@@ -168,15 +230,11 @@ export class AccountPage {
       return;
     }
 
-    const loading = this.loadingService.start();
-
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.users.updateUser.mutate({
+    const response = await this.savingName.run(() =>
+      this.serverActionsService.users.updateUser({
         name: this.name,
       }),
     );
-
-    loading.dismiss();
     if (!response) return;
 
     this.nameChanged = false;
@@ -217,39 +275,37 @@ export class AccountPage {
       return;
     }
 
-    const loading = this.loadingService.start();
-
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.users.updateUser.mutate({
-        email: this.email,
-      }),
-      {
-        400: async () => {
-          const message = await this.translate
-            .get("pages.account.emailInvalid")
-            .toPromise();
-
-          (
-            await this.alertCtrl.create({
-              message,
-            })
-          ).present();
+    const response = await this.savingEmail.run(() =>
+      this.serverActionsService.users.updateUser(
+        {
+          email: this.email,
         },
-        409: async () => {
-          const message = await this.translate
-            .get("pages.account.emailConflict")
-            .toPromise();
+        {
+          400: async () => {
+            const message = await this.translate
+              .get("pages.account.emailInvalid")
+              .toPromise();
 
-          (
-            await this.alertCtrl.create({
-              message,
-            })
-          ).present();
+            (
+              await this.alertCtrl.create({
+                message,
+              })
+            ).present();
+          },
+          409: async () => {
+            const message = await this.translate
+              .get("pages.account.emailConflict")
+              .toPromise();
+
+            (
+              await this.alertCtrl.create({
+                message,
+              })
+            ).present();
+          },
         },
-      },
+      ),
     );
-
-    loading.dismiss();
     if (!response) return;
 
     this.emailChanged = false;
@@ -306,14 +362,11 @@ export class AccountPage {
       return;
     }
 
-    const loading = this.loadingService.start();
-
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.users.updateUser.mutate({
+    const response = await this.savingPassword.run(() =>
+      this.serverActionsService.users.updateUser({
         password: this.password,
       }),
     );
-    loading.dismiss();
     if (!response) return;
 
     this.password = "*".repeat(this.password.length);
@@ -367,26 +420,25 @@ export class AccountPage {
         },
         {
           text: confirm,
+          role: "destructive",
           cssClass: "alertDanger",
-          handler: async () => {
-            const loading = this.loadingService.start();
-
-            const response = await this.trpcService.handle(
-              this.trpcService.trpc.users.deleteUser.mutate(),
-            );
-
-            loading.dismiss();
-            if (!response) return;
-
-            localStorage.removeItem("token");
-            await appIdbStorageManager.removeSession();
-
-            this.navCtrl.navigateRoot(RouteMap.WelcomePage.getPath());
-          },
         },
       ],
     });
-    alert.present();
+    await alert.present();
+
+    const { role } = await alert.onDidDismiss();
+    if (role !== "destructive") return;
+
+    const response = await this.deletingAccount.run(() =>
+      this.serverActionsService.users.deleteUser(),
+    );
+    if (!response) return;
+
+    localStorage.removeItem("token");
+    await appIdbStorageManager.removeSession();
+
+    this.navCtrl.navigateRoot(RouteMap.AuthPage.getPath(AuthType.Login));
   }
 
   async deleteAllRecipes() {
@@ -418,33 +470,32 @@ export class AccountPage {
         },
         {
           text: confirm,
+          role: "destructive",
           cssClass: "alertDanger",
-          handler: async () => {
-            const loading = this.loadingService.start();
-
-            const response = await this.trpcService.handle(
-              this.trpcService.trpc.recipes.deleteAllRecipes.mutate(),
-            );
-
-            loading.dismiss();
-            if (!response) return;
-
-            (
-              await this.alertCtrl.create({
-                header: successHeader,
-                message: successMessage,
-                buttons: [
-                  {
-                    text: okay,
-                  },
-                ],
-              })
-            ).present();
-          },
         },
       ],
     });
-    alert.present();
+    await alert.present();
+
+    const { role } = await alert.onDidDismiss();
+    if (role !== "destructive") return;
+
+    const response = await this.deletingAllRecipes.run(() =>
+      this.serverActionsService.recipes.deleteAllRecipes(),
+    );
+    if (!response) return;
+
+    (
+      await this.alertCtrl.create({
+        header: successHeader,
+        message: successMessage,
+        buttons: [
+          {
+            text: okay,
+          },
+        ],
+      })
+    ).present();
   }
 
   formatDate(date: Date) {

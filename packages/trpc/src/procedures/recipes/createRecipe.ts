@@ -1,20 +1,30 @@
 import { prisma } from "@recipesage/prisma";
-import { publicProcedure } from "../../trpc";
-import { indexRecipes } from "@recipesage/util/server/search";
+import { authenticatedProcedure } from "../../trpc";
 import {
   MULTIPLE_IMAGES_UNLOCKED_LIMIT,
   userHasCapability,
 } from "@recipesage/util/server/capabilities";
 import { Capabilities } from "@recipesage/util/shared";
-import { validateTrpcSession } from "@recipesage/util/server/general";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { getFriendshipIds } from "@recipesage/util/server/db";
+import {
+  getFriendshipIds,
+  markRecipesForResync,
+} from "@recipesage/util/server/db";
 
-export const createRecipe = publicProcedure
+export const createRecipe = authenticatedProcedure
+  .meta({
+    openapi: {
+      method: "POST",
+      path: "/recipes/createRecipe",
+      tags: ["recipes"],
+      summary: "Create a recipe",
+      protect: true,
+    },
+  })
   .input(
     z.object({
-      title: z.string().min(1).max(254),
+      title: z.string().trim().min(1).max(254),
       description: z.string(),
       yield: z.string(),
       activeTime: z.string(),
@@ -34,12 +44,33 @@ export const createRecipe = publicProcedure
         .nullable()
         .optional(),
       linkedRecipeIds: z.array(z.uuid()).max(100).optional(),
+      nutritionServingSize: z.string().nullable().optional(),
+      nutritionCalories: z.number().min(0).nullable().optional(),
+      nutritionTotalFat: z.number().min(0).nullable().optional(),
+      nutritionSaturatedFat: z.number().min(0).nullable().optional(),
+      nutritionTransFat: z.number().min(0).nullable().optional(),
+      nutritionPolyunsaturatedFat: z.number().min(0).nullable().optional(),
+      nutritionMonounsaturatedFat: z.number().min(0).nullable().optional(),
+      nutritionCholesterol: z.number().min(0).nullable().optional(),
+      nutritionSodium: z.number().min(0).nullable().optional(),
+      nutritionTotalCarbs: z.number().min(0).nullable().optional(),
+      nutritionDietaryFiber: z.number().min(0).nullable().optional(),
+      nutritionTotalSugars: z.number().min(0).nullable().optional(),
+      nutritionAddedSugars: z.number().min(0).nullable().optional(),
+      nutritionProtein: z.number().min(0).nullable().optional(),
+      nutritionVitaminD: z.number().min(0).nullable().optional(),
+      nutritionCalcium: z.number().min(0).nullable().optional(),
+      nutritionIron: z.number().min(0).nullable().optional(),
+      nutritionPotassium: z.number().min(0).nullable().optional(),
+      nutritionOtherDetails: z.string().nullable().optional(),
+    }),
+  )
+  .output(
+    z.object({
+      id: z.uuid(),
     }),
   )
   .mutation(async ({ ctx, input }) => {
-    const session = ctx.session;
-    validateTrpcSession(session);
-
     const labelIds = input.labelIds || [];
     const doesNotOwnAssignedLabel = !!(await prisma.label.findFirst({
       where: {
@@ -47,7 +78,7 @@ export const createRecipe = publicProcedure
           in: input.labelIds,
         },
         userId: {
-          not: session.userId,
+          not: ctx.session.userId,
         },
       },
     }));
@@ -60,8 +91,8 @@ export const createRecipe = publicProcedure
     }
 
     if (input.linkedRecipeIds && input.linkedRecipeIds.length > 0) {
-      const friendshipIds = await getFriendshipIds(session.userId);
-      const allowedUserIds = [session.userId, ...friendshipIds.friends];
+      const friendshipIds = await getFriendshipIds(ctx.session.userId);
+      const allowedUserIds = [ctx.session.userId, ...friendshipIds.friends];
 
       const linkedRecipes = await prisma.recipe.findMany({
         where: {
@@ -109,7 +140,7 @@ export const createRecipe = publicProcedure
     }));
 
     const multipleImagesEnabled = await userHasCapability(
-      session.userId,
+      ctx.session.userId,
       Capabilities.MultipleImages,
     );
     if (multipleImagesEnabled) {
@@ -118,58 +149,93 @@ export const createRecipe = publicProcedure
       recipeImages.splice(1);
     }
 
-    return prisma.$transaction(async (tx) => {
-      const recipe = await tx.recipe.create({
-        data: {
-          title: input.title,
-          userId: session.userId,
-          description: input.description,
-          yield: input.yield,
-          activeTime: input.activeTime,
-          totalTime: input.totalTime,
-          source: input.source,
-          url: input.url,
-          notes: input.notes,
-          ingredients: input.ingredients,
-          instructions: input.instructions,
-          rating: input.rating,
-          folder: input.folder,
-          lastMadeAt: input.lastMadeAt ? new Date(input.lastMadeAt) : null,
-          recipeLabels: {
-            createMany: {
-              data: recipeLabels,
+    return prisma.$transaction(
+      async (tx) => {
+        const recipe = await tx.recipe.create({
+          data: {
+            title: input.title,
+            userId: ctx.session.userId,
+            description: input.description,
+            yield: input.yield,
+            activeTime: input.activeTime,
+            totalTime: input.totalTime,
+            source: input.source,
+            url: input.url,
+            notes: input.notes,
+            ingredients: input.ingredients,
+            instructions: input.instructions,
+            rating: input.rating,
+            nutritionServingSize: input.nutritionServingSize ?? undefined,
+            nutritionCalories: input.nutritionCalories ?? undefined,
+            nutritionTotalFat: input.nutritionTotalFat ?? undefined,
+            nutritionSaturatedFat: input.nutritionSaturatedFat ?? undefined,
+            nutritionTransFat: input.nutritionTransFat ?? undefined,
+            nutritionPolyunsaturatedFat:
+              input.nutritionPolyunsaturatedFat ?? undefined,
+            nutritionMonounsaturatedFat:
+              input.nutritionMonounsaturatedFat ?? undefined,
+            nutritionCholesterol: input.nutritionCholesterol ?? undefined,
+            nutritionSodium: input.nutritionSodium ?? undefined,
+            nutritionTotalCarbs: input.nutritionTotalCarbs ?? undefined,
+            nutritionDietaryFiber: input.nutritionDietaryFiber ?? undefined,
+            nutritionTotalSugars: input.nutritionTotalSugars ?? undefined,
+            nutritionAddedSugars: input.nutritionAddedSugars ?? undefined,
+            nutritionProtein: input.nutritionProtein ?? undefined,
+            nutritionVitaminD: input.nutritionVitaminD ?? undefined,
+            nutritionCalcium: input.nutritionCalcium ?? undefined,
+            nutritionIron: input.nutritionIron ?? undefined,
+            nutritionPotassium: input.nutritionPotassium ?? undefined,
+            nutritionOtherDetails: input.nutritionOtherDetails ?? undefined,
+            folder: input.folder,
+            lastMadeAt: input.lastMadeAt ? new Date(input.lastMadeAt) : null,
+            recipeLabels: {
+              createMany: {
+                data: recipeLabels,
+              },
+            },
+            recipeImages: {
+              createMany: {
+                data: recipeImages,
+              },
             },
           },
-          recipeImages: {
-            createMany: {
-              data: recipeImages,
-            },
-          },
-        },
-      });
-
-      if (input.linkedRecipeIds && input.linkedRecipeIds.length > 0) {
-        const bidirectionalLinks = input.linkedRecipeIds.flatMap((linkedId) => [
-          {
-            recipeId: recipe.id,
-            linkedRecipeId: linkedId,
-          },
-          {
-            recipeId: linkedId,
-            linkedRecipeId: recipe.id,
-          },
-        ]);
-
-        await tx.recipeLink.createMany({
-          data: bidirectionalLinks,
-          skipDuplicates: true,
         });
-      }
 
-      await indexRecipes([recipe]);
+        if (input.linkedRecipeIds && input.linkedRecipeIds.length > 0) {
+          const bidirectionalLinks = input.linkedRecipeIds.flatMap(
+            (linkedId) => [
+              {
+                recipeId: recipe.id,
+                linkedRecipeId: linkedId,
+              },
+              {
+                recipeId: linkedId,
+                linkedRecipeId: recipe.id,
+              },
+            ],
+          );
 
-      return {
-        id: recipe.id,
-      };
-    });
+          await tx.recipeLink.createMany({
+            data: bidirectionalLinks,
+            skipDuplicates: true,
+          });
+
+          await markRecipesForResync(
+            {
+              id: {
+                in: input.linkedRecipeIds,
+              },
+            },
+            tx,
+          );
+        }
+
+        return {
+          id: recipe.id,
+        };
+      },
+      {
+        timeout: 30000,
+      },
+    );
   });

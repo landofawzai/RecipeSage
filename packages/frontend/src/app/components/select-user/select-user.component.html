@@ -1,28 +1,34 @@
 <div>
   @if (selectedUser) {
-    <ion-item class="selectedUser" (click)="clearSelectedUser()" button>
-      <ion-avatar slot="start">
-        <img
-          [src]="
-            getFirstProfileImage(selectedUser)?.image?.location ||
-            'assets/avatar.svg'
-          "
-        />
-      </ion-avatar>
-      <ion-label>
-        <h2>
-          {{ selectedUser.name }}
-        </h2>
-        <p>
-          {{ "components.selectUser.change" | translate }}
-        </p>
-      </ion-label>
-    </ion-item>
+    <ion-list inset="true">
+      <ion-item-group>
+        <ion-item class="selectedUser" (click)="clearSelectedUser()" button>
+          <ion-avatar slot="start">
+            <img
+              [src]="
+                ($safeNavigationMigration(
+                  getFirstProfileImage(selectedUser)?.image?.location
+                ) | resolveStorageLocation) || 'assets/avatar.svg'
+              "
+            />
+          </ion-avatar>
+          <ion-label>
+            <h2>
+              {{ selectedUser.name }}
+            </h2>
+            <p>
+              {{ "components.selectUser.change" | translate }}
+            </p>
+          </ion-label>
+        </ion-item>
+      </ion-item-group>
+    </ion-list>
   }
 
   @if (!selectedUser) {
     <div>
       <ion-searchbar
+        clearIcon="close-outline"
         (ionInput)="onSearchInputChange($event)"
         [value]="searchText"
         placeholder="{{ 'components.selectUser.placeholder' | translate }}"
@@ -37,8 +43,9 @@
                   <ion-avatar slot="start">
                     <img
                       [src]="
-                        getFirstProfileImage(user)?.image?.location ||
-                        'assets/avatar.svg'
+                        ($safeNavigationMigration(
+                          getFirstProfileImage(user)?.image?.location
+                        ) | resolveStorageLocation) || 'assets/avatar.svg'
                       "
                     />
                   </ion-avatar>
@@ -67,7 +74,7 @@
                 results.length === 0 && searchText.length > 0 && !searching
               ) {
                 <ion-item>
-                  <ion-icon name="folder-open" slot="start"></ion-icon>
+                  <ion-icon name="folder-open-outline" slot="start"></ion-icon>
                   <ion-label>
                     {{
                       "components.selectUser.null"

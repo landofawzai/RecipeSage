@@ -1,12 +1,15 @@
-<ion-header>
+<ion-header [translucent]="true">
   <ion-toolbar color="nav">
     <ion-buttons slot="start">
-      @if (!selectionMode) {
+      @if (!selectionMode && !showBack) {
         <ion-menu-button></ion-menu-button>
+      }
+      @if (!selectionMode && showBack) {
+        <ion-back-button [defaultHref]="defaultBackHref"></ion-back-button>
       }
       @if (selectionMode) {
         <ion-button (click)="clearSelectedLabels()">
-          <ion-icon slot="icon-only" name="close"></ion-icon>
+          <ion-icon slot="icon-only" name="close-outline"></ion-icon>
         </ion-button>
       }
     </ion-buttons>
@@ -25,187 +28,252 @@
 
     <ion-buttons slot="end">
       @if (selectionMode && selectedLabelIds.length > 0) {
-        <ion-button (click)="deleteSelectedLabels()">
-          <ion-icon slot="icon-only" name="trash"></ion-icon>
+        <ion-button
+          (click)="deleteSelectedLabels()"
+          [disabled]="deletingSelectedLabels.busy()"
+        >
+          @if (deletingSelectedLabels.busy()) {
+            <ion-spinner name="crescent"></ion-spinner>
+          } @else {
+            <ion-icon slot="icon-only" name="trash-outline"></ion-icon>
+          }
         </ion-button>
       }
 
       <ion-button (click)="presentPopover($event)">
-        <ion-icon slot="icon-only" name="options"></ion-icon>
+        <ion-icon slot="icon-only" name="options-outline"></ion-icon>
       </ion-button>
+
+      @if (isNativeIOS) {
+        <ion-button (click)="new()">
+          <ion-icon slot="icon-only" name="add-outline"></ion-icon>
+        </ion-button>
+      }
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
 
-<ion-content #contentContainer>
-  <ion-refresher slot="fixed" (ionRefresh)="refresh($event)">
-    <ion-refresher-content></ion-refresher-content>
-  </ion-refresher>
+<ion-content [fullscreen]="true" class="grouped-content" #contentContainer>
+  <div class="page-wrapper">
+    @if (labelsStatus() === "error") {
+      <load-error (retry)="load()"></load-error>
+    }
 
-  @if (!loading) {
-    <ion-list>
-      <ion-item>
-        <ion-label>
-          <h1>
+    @if (labelsStatus() === "loading") {
+      <null-state loading>
+        <ion-spinner virtualSlot="header"></ion-spinner>
+        <ion-label virtualSlot="body">
+          <p>{{ "pages.labels.loading" | translate }}</p>
+        </ion-label>
+      </null-state>
+    }
+
+    @if (hasLabels()) {
+      <ion-searchbar
+        clearIcon="close-outline"
+        [(ngModel)]="searchText"
+        (ionInput)="onSearchInput()"
+        [placeholder]="'pages.labels.searchPlaceholder' | translate"
+        debounce="100"
+      ></ion-searchbar>
+    }
+
+    @if (
+      hasLabels() &&
+      searchText &&
+      !filteredLabels.length &&
+      !filteredLabelGroups.length
+    ) {
+      <null-state>
+        <ion-icon
+          name="pricetag-outline"
+          class="big-icon"
+          virtualSlot="header"
+        ></ion-icon>
+        <ion-label virtualSlot="body">
+          <p>{{ "pages.labels.noResults" | translate }}</p>
+        </ion-label>
+      </null-state>
+    }
+
+    @if (hasLabels() && (!searchText || filteredLabels.length)) {
+      <ion-list inset="true">
+        <ion-list-header>
+          <ion-label>
             {{
               "pages.labels.label.sectionTitle"
                 | translate: { count: labels.length }
             }}
-          </h1>
-          <p class="ion-text-wrap">
+          </ion-label>
+        </ion-list-header>
+        @if (!labels.length) {
+          <null-state>
+            <ion-icon
+              name="pricetag-outline"
+              class="big-icon"
+              virtualSlot="header"
+            ></ion-icon>
+            <ion-label virtualSlot="body">
+              <p>
+                {{ "pages.labels.label.nullState.1" | translate }}<br />
+                {{ "pages.labels.label.nullState.2" | translate }}
+              </p>
+            </ion-label>
+          </null-state>
+        } @else {
+          <ion-item-group>
+            @for (label of filteredLabels; track labelTrackBy($index, label)) {
+              <ion-item
+                (click)="
+                  selectionMode ? selectLabel(label) : manageLabel(label)
+                "
+                button
+              >
+                <ion-icon name="pricetag-outline" slot="start"></ion-icon>
+                <ion-label>
+                  {{ label.title }}
+                  <p>
+                    {{
+                      "pages.labels.label.recipeCount"
+                        | translate: { count: label._count.recipeLabels }
+                    }}
+                    @if (label.labelGroup) {
+                      <span>
+                        {{
+                          "pages.labels.label.group"
+                            | translate: { title: label.labelGroup.title }
+                        }}
+                      </span>
+                    }
+                    @if (!label.labelGroup) {
+                      <span>
+                        {{ "pages.labels.label.noGroup" | translate }}
+                      </span>
+                    }
+                    @if (preferences[preferenceKeys.ShowCreatedAt]) {
+                      <span>
+                        {{
+                          "pages.labels.label.createdAt"
+                            | translate
+                              : { dateString: formatDate(label.createdAt) }
+                        }}
+                      </span>
+                    }
+                  </p>
+                </ion-label>
+                <ion-button
+                  slot="end"
+                  fill="clear"
+                  (click)="$event.stopPropagation(); manageLabel(label)"
+                >
+                  <ion-icon name="pencil-outline" slot="icon-only"></ion-icon>
+                </ion-button>
+                <ion-button
+                  slot="end"
+                  fill="clear"
+                  (click)="$event.stopPropagation(); browseLabelRecipes(label)"
+                >
+                  <ion-icon
+                    name="folder-open-outline"
+                    slot="icon-only"
+                  ></ion-icon>
+                </ion-button>
+                @if (selectedLabelIds.indexOf(label.id) > -1) {
+                  <ion-badge slot="end">
+                    {{ "pages.labels.label.selected" | translate }}
+                  </ion-badge>
+                }
+              </ion-item>
+            }
+          </ion-item-group>
+          <ion-note>
             {{
               "pages.labels.label.sectionDescription"
                 | translate: { count: labels.length }
             }}
-          </p>
-        </ion-label>
-      </ion-item>
-      @if (!labels.length) {
-        <null-state>
-          <ion-icon
-            name="pricetag"
-            class="big-icon"
-            virtualSlot="header"
-          ></ion-icon>
-          <ion-label virtualSlot="body">
-            <p>
-              {{ "pages.labels.label.nullState.1" | translate }}<br />
-              {{ "pages.labels.label.nullState.2" | translate }}
-            </p>
-          </ion-label>
-        </null-state>
-      }
-      @for (label of labels; track labelTrackBy($index, label)) {
-        <ion-item
-          (click)="selectionMode ? selectLabel(label) : manageLabel(label)"
-          button
-          class="ion-margin-start"
-        >
-          <ion-icon name="pricetag" slot="start"></ion-icon>
+          </ion-note>
+        }
+      </ion-list>
+    }
+    @if (hasLabels() && (!searchText || filteredLabelGroups.length)) {
+      <ion-list inset="true">
+        <ion-list-header>
           <ion-label>
-            {{ label.title }}
-            <p>
-              {{
-                "pages.labels.label.recipeCount"
-                  | translate: { count: label._count.recipeLabels }
-              }}
-              @if (label.labelGroup) {
-                <span>
-                  {{
-                    "pages.labels.label.group"
-                      | translate: { title: label.labelGroup.title }
-                  }}
-                </span>
-              }
-              @if (!label.labelGroup) {
-                <span> {{ "pages.labels.label.noGroup" | translate }} </span>
-              }
-              @if (preferences[preferenceKeys.ShowCreatedAt]) {
-                <span>
-                  {{
-                    "pages.labels.label.createdAt"
-                      | translate: { dateString: formatDate(label.createdAt) }
-                  }}
-                </span>
-              }
-            </p>
+            {{ "pages.labels.group.sectionTitle" | translate }}
           </ion-label>
-          <ion-button
-            slot="end"
-            (click)="$event.stopPropagation(); manageLabel(label)"
-          >
-            <ion-icon name="pencil" slot="icon-only"></ion-icon>
-          </ion-button>
-          <ion-button
-            slot="end"
-            (click)="$event.stopPropagation(); browseLabelRecipes(label)"
-          >
-            <ion-icon name="folder-open" slot="icon-only"></ion-icon>
-          </ion-button>
-          @if (selectedLabelIds.indexOf(label.id) > -1) {
-            <ion-badge slot="end">
-              {{ "pages.labels.label.selected" | translate }}
-            </ion-badge>
-          }
-        </ion-item>
-      }
-    </ion-list>
-  }
-  @if (!loading) {
-    <ion-list>
-      <ion-item>
-        <ion-label>
-          <h1>{{ "pages.labels.group.sectionTitle" | translate }}</h1>
-          <p class="ion-text-wrap">
+        </ion-list-header>
+        @if (!labelGroups.length) {
+          <null-state>
+            <ion-icon
+              name="pricetags-outline"
+              class="big-icon"
+              virtualSlot="header"
+            ></ion-icon>
+            <ion-label virtualSlot="body">
+              <p>
+                {{ "pages.labels.group.nullState.1" | translate }}<br />
+                {{ "pages.labels.group.nullState.2" | translate }}
+              </p>
+            </ion-label>
+          </null-state>
+        } @else {
+          <ion-item-group>
+            @for (
+              labelGroup of filteredLabelGroups;
+              track labelGroupTrackBy($index, labelGroup)
+            ) {
+              <ion-item (click)="manageLabelGroup(labelGroup)" button>
+                <ion-icon name="pricetags-outline" slot="start"></ion-icon>
+                <ion-label>
+                  {{ labelGroup.title }}
+                  <p>
+                    {{
+                      "pages.labels.group.labelCount"
+                        | translate: { count: labelGroup.labels.length }
+                    }}
+                    @if (preferences[preferenceKeys.ShowCreatedAt]) {
+                      <span>
+                        {{
+                          "pages.labels.group.createdAt"
+                            | translate
+                              : { dateString: formatDate(labelGroup.createdAt) }
+                        }}
+                      </span>
+                    }
+                  </p>
+                </ion-label>
+                <ion-button
+                  slot="end"
+                  fill="clear"
+                  (click)="
+                    $event.stopPropagation(); manageLabelGroup(labelGroup)
+                  "
+                >
+                  <ion-icon name="pencil-outline" slot="icon-only"></ion-icon>
+                </ion-button>
+              </ion-item>
+            }
+          </ion-item-group>
+          <ion-note>
             {{
               "pages.labels.group.sectionDescription"
                 | translate: { count: labelGroups.length }
             }}
-          </p>
-        </ion-label>
-      </ion-item>
-      @if (!labelGroups.length) {
-        <null-state>
-          <ion-icon
-            name="pricetags"
-            class="big-icon"
-            virtualSlot="header"
-          ></ion-icon>
-          <ion-label virtualSlot="body">
-            <p>
-              {{ "pages.labels.group.nullState.1" | translate }}<br />
-              {{ "pages.labels.group.nullState.2" | translate }}
-            </p>
-          </ion-label>
-        </null-state>
-      }
-      @for (
-        labelGroup of labelGroups;
-        track labelGroupTrackBy($index, labelGroup)
-      ) {
-        <ion-item
-          (click)="manageLabelGroup(labelGroup)"
-          button
-          class="ion-margin-start"
-        >
-          <ion-icon name="pricetags" slot="start"></ion-icon>
-          <ion-label>
-            {{ labelGroup.title }}
-            <p>
-              {{
-                "pages.labels.group.labelCount"
-                  | translate: { count: labelGroup.labels.length }
-              }}
-              @if (preferences[preferenceKeys.ShowCreatedAt]) {
-                <span>
-                  {{
-                    "pages.labels.group.createdAt"
-                      | translate
-                        : { dateString: formatDate(labelGroup.createdAt) }
-                  }}
-                </span>
-              }
-            </p>
-          </ion-label>
-          <ion-button
-            slot="end"
-            (click)="$event.stopPropagation(); manageLabelGroup(labelGroup)"
-          >
-            <ion-icon name="pencil" slot="icon-only"></ion-icon>
-          </ion-button>
-        </ion-item>
-      }
-    </ion-list>
+          </ion-note>
+        }
+      </ion-list>
+    }
+
+    <br />
+    <br />
+    <br />
+    <br />
+  </div>
+  @if (!isNativeIOS) {
+    <ion-fab vertical="bottom" horizontal="end" slot="fixed">
+      <ion-fab-button (click)="new()" color="primary">
+        <ion-icon name="add-outline"></ion-icon>
+      </ion-fab-button>
+    </ion-fab>
   }
-
-  <br />
-  <br />
-  <br />
-  <br />
-
-  <ion-fab vertical="bottom" horizontal="end" slot="fixed">
-    <ion-fab-button (click)="new()" color="primary">
-      <ion-icon name="add"></ion-icon>
-    </ion-fab-button>
-  </ion-fab>
 </ion-content>

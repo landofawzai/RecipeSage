@@ -1,15 +1,19 @@
-import { inferAsyncReturnType, initTRPC } from "@trpc/server";
-import { createContext } from "./context";
+import { initTRPC, TRPCError } from "@trpc/server";
+import { OpenApiMeta } from "trpc-to-openapi";
+import type { Context } from "./context";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
 import { customTrpcTransformer } from "@recipesage/util/shared";
+import {
+  consumeRateLimit,
+  RateLimitTier,
+} from "@recipesage/util/server/general";
 import * as Sentry from "@sentry/node";
 
 /**
  * Initialization of tRPC backend
  * Should be done only once per backend!
  */
-type Context = inferAsyncReturnType<typeof createContext>;
-const t = initTRPC.context<Context>().create({
+const t = initTRPC.context<Context>().meta<OpenApiMeta>().create({
   transformer: customTrpcTransformer,
 });
 
@@ -41,11 +45,63 @@ const otelMiddleware = t.middleware(async ({ path, next }) => {
   });
 });
 
+const RATE_LIMIT_TIER_BY_PATH: [string, RateLimitTier][] = [
+  ["users.login", "auth"],
+  ["users.register", "auth"],
+  ["users.forgotPassword", "auth"],
+  ["users.resetPassword", "auth"],
+  ["users.signInWithGoogle", "auth"],
+  ["users.signInWithDesktopGoogle", "auth"],
+  ["ml.", "ai"],
+  ["assistant.", "ai"],
+  ["recipes.searchRecipes", "search"],
+  ["recipes.searchRecipesByIngredients", "search"],
+  ["discover.searchDiscoverRecipes", "search"],
+];
+
+const getRateLimitTier = (path: string): RateLimitTier => {
+  for (const [prefix, tier] of RATE_LIMIT_TIER_BY_PATH) {
+    if (path === prefix || path.startsWith(prefix)) return tier;
+  }
+  return "default";
+};
+
+const rateLimitMiddleware = t.middleware(async ({ path, ctx, next }) => {
+  const tier = getRateLimitTier(path);
+
+  const result = await consumeRateLimit(tier, ctx.rateLimitKey ?? ctx.ip);
+  if (!result.allowed) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many requests, please try again later.",
+    });
+  }
+
+  return next();
+});
+
 /**
  * Export reusable router and procedure helpers
  * that can be used throughout the router
  */
 export const router = t.router;
+export const createCallerFactory = t.createCallerFactory;
 export const publicProcedure = t.procedure
   .use(otelMiddleware)
-  .use(sentryMiddleware);
+  .use(sentryMiddleware)
+  .use(rateLimitMiddleware);
+
+export const authenticatedProcedure = publicProcedure.use(({ ctx, next }) => {
+  if (!ctx.session) {
+    throw new TRPCError({
+      message: "Must be logged in",
+      code: "UNAUTHORIZED",
+    });
+  }
+  return next({
+    ctx: {
+      ...ctx,
+      session: ctx.session,
+    },
+  });
+});

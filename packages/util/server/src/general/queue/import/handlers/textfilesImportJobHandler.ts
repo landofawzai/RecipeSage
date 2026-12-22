@@ -1,27 +1,37 @@
-import type { JobSummary } from "@recipesage/prisma";
-import { type JobMeta } from "@recipesage/prisma";
+import type { ImportJobSummary } from "@recipesage/prisma";
+
 import type { StandardizedRecipeImportEntry } from "../../../../db/index";
 import { importJobFinishCommon } from "../../../index";
 import { textToRecipe, TextToRecipeInputType } from "../../../../ml/index";
 import { downloadS3ToTemp } from "./shared/s3Download";
-import { readdir, readFile, mkdtempDisposable } from "fs/promises";
-import extract from "extract-zip";
+import { readSideCarImages } from "./shared/sideCarImages";
+import {
+  buildUnstructuredRecipeEntry,
+  getUnformattedImportLabel,
+} from "./shared/unstructuredRecipeEntry";
+import { readFile, mkdtempDisposable } from "fs/promises";
+import { safeExtractZip } from "../../../safeExtractZip";
 import path from "path";
-import type { JobQueueItem } from "../../JobQueueItem";
+import { extractTextFromDocument } from "../../../extractTextFromDocument";
+import { listImportDocuments } from "./shared/listImportDocuments";
+import { isPlainTextDocumentExtension } from "./shared/isPlainTextDocumentExtension";
+import { getDocumentTitleFromFileName } from "./shared/getDocumentTitleFromFileName";
+import type { StandardJobQueueItem } from "../../JobQueueItem";
 import { debounceJobUpdateProgress } from "../../../jobs/updateJobProgress";
 import { IMPORT_JOB_STEP_COUNT } from "../processImportJob";
 import { ImportTooManyRecipesError } from "../../../jobs/jobErrors";
+import * as Sentry from "@sentry/node";
 
 /**
  * A sanity limit so that we don't overload the service or run up a huge bill.
  */
-const MAX_COUNT_LIMIT = 100;
+const MAX_COUNT_LIMIT = 500;
 
 export async function textfilesImportJobHandler(
-  job: JobSummary,
-  queueItem: JobQueueItem,
+  job: ImportJobSummary,
+  queueItem: StandardJobQueueItem,
 ): Promise<void> {
-  const jobMeta = job.meta as JobMeta;
+  const jobMeta = job.meta;
   const importLabels = jobMeta.importLabels || [];
 
   if (!queueItem.storageKey) {
@@ -33,9 +43,9 @@ export async function textfilesImportJobHandler(
 
   await using extractDir = await mkdtempDisposable("/tmp/");
   const extractPath = extractDir.path;
-  await extract(zipPath, { dir: extractPath });
+  await safeExtractZip(zipPath, extractPath);
 
-  const fileNames = await readdir(extractPath);
+  const documentPaths = await listImportDocuments(extractPath);
 
   const standardizedRecipeImportInput: StandardizedRecipeImportEntry[] = [];
 
@@ -44,54 +54,63 @@ export async function textfilesImportJobHandler(
     userId: job.userId,
   });
 
-  const totalCount = fileNames.length;
+  const totalCount = documentPaths.length;
   if (totalCount > MAX_COUNT_LIMIT) {
     throw new ImportTooManyRecipesError();
   }
 
+  const unformattedLabel = await getUnformattedImportLabel(jobMeta.language);
+
   let processedCount = 0;
-  for (const fileName of fileNames) {
-    const filePath = path.join(extractPath, fileName);
+  let partialCount = 0;
+  let failedCount = 0;
+  for (const documentPath of documentPaths) {
+    try {
+      const filePath = path.join(extractPath, documentPath);
+      const extension = path.extname(documentPath).toLowerCase();
 
-    if (!filePath.endsWith(".txt")) {
-      continue;
-    }
+      const recipeText = isPlainTextDocumentExtension(extension)
+        ? (await readFile(filePath, "utf-8")).trim()
+        : await extractTextFromDocument(filePath);
 
-    const recipeText = await readFile(filePath, "utf-8");
+      const images = await readSideCarImages(
+        path.dirname(filePath),
+        documentPath,
+      );
 
-    const images = [];
-    const baseName = path.basename(fileName);
-    const possibleImageNames = [
-      `${baseName}.png`,
-      `${baseName}.jpg`,
-      `${baseName}.jpeg`,
-    ];
-
-    for (const possibleImageName of possibleImageNames) {
+      let entry: StandardizedRecipeImportEntry | undefined;
       try {
-        const fileContents = await readFile(
-          path.join(extractPath, possibleImageName),
-          "base64",
+        const recipe = await textToRecipe(
+          recipeText,
+          TextToRecipeInputType.Document,
+          getDocumentTitleFromFileName(documentPath),
         );
-        images.push(fileContents);
-      } catch (_e) {
-        // Image doesn't exist
+        if (recipe) {
+          entry = {
+            ...recipe,
+            images,
+            labels: [...importLabels],
+          };
+        }
+      } catch (e) {
+        Sentry.captureException(e, { extra: { jobId: job.id } });
       }
-    }
 
-    const recipe = await textToRecipe(
-      recipeText,
-      TextToRecipeInputType.Document,
-    );
-    if (!recipe) {
-      continue;
-    }
+      if (!entry) {
+        entry = buildUnstructuredRecipeEntry({
+          title: getDocumentTitleFromFileName(documentPath),
+          notes: recipeText,
+          labels: [...importLabels, unformattedLabel],
+          images,
+        });
+        partialCount++;
+      }
 
-    standardizedRecipeImportInput.push({
-      ...recipe,
-      images,
-      labels: importLabels,
-    });
+      standardizedRecipeImportInput.push(entry);
+    } catch (e) {
+      Sentry.captureException(e, { extra: { jobId: job.id } });
+      failedCount++;
+    }
 
     processedCount++;
     onProgress({
@@ -107,5 +126,8 @@ export async function textfilesImportJobHandler(
     userId: job.userId,
     standardizedRecipeImportInput,
     importTempDirectory: extractPath,
+    creditOperation: "importTextfiles",
+    partialCount,
+    failedCount,
   });
 }

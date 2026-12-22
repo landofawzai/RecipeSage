@@ -81,6 +81,17 @@
   </ion-item>
 
   <ion-item lines="full">
+    <ion-toggle
+      [(ngModel)]="preferences[preferenceKeys.ShowRating]"
+      (ngModelChange)="savePreferences()"
+    >
+      <div class="ion-text-wrap">
+        {{ "pages.homepopover.options.showRating" | translate }}
+      </div>
+    </ion-toggle>
+  </ion-item>
+
+  <ion-item lines="full">
     <ion-select
       label="{{ 'pages.homepopover.options.sortBy' | translate }}"
       [(ngModel)]="preferences[preferenceKeys.SortBy]"
@@ -114,27 +125,12 @@
   </ion-item>
 
   @if (!guestMode) {
-    <ion-button
-      (click)="toggleSelectionMode()"
-      expand="block"
-      size="small"
-      class="ion-margin"
-    >
-      <ion-icon
-        [name]="selectionMode ? 'close' : 'checkmark'"
-        slot="start"
-      ></ion-icon>
-      @if (selectionMode) {
-        <span>
-          {{ "pages.homepopover.options.unselectAllRecipes" | translate }}
-        </span>
-      }
-      @if (!selectionMode) {
-        <span>
-          {{ "pages.homepopover.options.selectMultipleRecipes" | translate }}
-        </span>
-      }
-    </ion-button>
+    <ion-item (click)="enterSelectionMode()" button [detail]="false">
+      <ion-icon name="checkmark-outline" slot="start"></ion-icon>
+      <ion-label>
+        {{ "pages.homepopover.options.selectMultipleRecipes" | translate }}
+      </ion-label>
+    </ion-item>
   }
   @if (guestMode) {
     <ion-item lines="none">

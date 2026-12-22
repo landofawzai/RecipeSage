@@ -1,84 +1,106 @@
-import { Component, inject } from "@angular/core";
+import {
+  Component,
+  computed,
+  inject,
+  ChangeDetectionStrategy,
+} from "@angular/core";
 import { NavController, ModalController } from "@ionic/angular";
 
-import { WebsocketService } from "~/services/websocket.service";
-import { LoadingService } from "~/services/loading.service";
-import { UtilService, RouteMap } from "~/services/util.service";
-import { NewMealPlanModalPage } from "~/pages/meal-plan-components/new-meal-plan-modal/new-meal-plan-modal.page";
-import { TRPCService } from "../../../services/trpc.service";
-import type { MealPlanSummary, UserPublic } from "@recipesage/prisma";
+import { WebsocketService } from "../../../services/websocket.service";
+import { UtilService, RouteMap } from "../../../services/util.service";
+import { NewMealPlanModalPage } from "../new-meal-plan-modal/new-meal-plan-modal.page";
+import { ServerActionsService } from "../../../services/server-actions.service";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
+import { IS_NATIVE_IOS } from "../../../utils/isNativeIOS";
 import { NullStateComponent } from "../../../components/null-state/null-state.component";
+import { LoadErrorComponent } from "../../../components/load-error/load-error.component";
+import {
+  IonHeader,
+  IonToolbar,
+  IonButtons,
+  IonButton,
+  IonMenuButton,
+  IonTitle,
+  IonContent,
+  IonList,
+  IonItemGroup,
+  IonItem,
+  IonIcon,
+  IonLabel,
+  IonFab,
+  IonFabButton,
+  IonSpinner,
+} from "@ionic/angular";
+import { addOutline, calendarOutline } from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "page-meal-plans",
   templateUrl: "meal-plans.page.html",
   styleUrls: ["meal-plans.page.scss"],
-  imports: [...SHARED_UI_IMPORTS, NullStateComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    NullStateComponent,
+    LoadErrorComponent,
+    IonHeader,
+    IonToolbar,
+    IonButtons,
+    IonButton,
+    IonMenuButton,
+    IonTitle,
+    IonContent,
+    IonList,
+    IonItemGroup,
+    IonItem,
+    IonIcon,
+    IonLabel,
+    IonFab,
+    IonFabButton,
+    IonSpinner,
+  ],
 })
 export class MealPlansPage {
+  constructor() {
+    addIcons({ addOutline, calendarOutline });
+  }
+
   private navCtrl = inject(NavController);
   private modalCtrl = inject(ModalController);
-  private trpcService = inject(TRPCService);
+  private serverActionsService = inject(ServerActionsService);
   private websocketService = inject(WebsocketService);
-  private loadingService = inject(LoadingService);
   private utilService = inject(UtilService);
 
-  me?: UserPublic;
-  mealPlans?: MealPlanSummary[] = [];
+  isNativeIOS = IS_NATIVE_IOS;
+
+  private meQuery = this.serverActionsService.users.getMeAsSignal();
+  me = this.meQuery.value;
+  private mealPlansQuery =
+    this.serverActionsService.mealPlans.getMealPlansAsSignal();
+  mealPlans = computed(() => {
+    const plans = this.mealPlansQuery.value();
+    if (!plans) return plans;
+    return [...plans].sort((a, b) => a.title.localeCompare(b.title));
+  });
+  mealPlansStatus = this.mealPlansQuery.status;
 
   ionViewWillEnter() {
-    const loading = this.loadingService.start();
+    this.loadPlans();
 
-    this.mealPlans = undefined;
-
-    Promise.all([this.loadPlans(), this.loadMe()]).finally(() => {
-      loading.dismiss();
-    });
-
-    this.websocketService.on("mealPlan:received", this.onWSEvent);
-    this.websocketService.on("mealPlan:removed", this.onWSEvent);
+    this.websocketService.on("mealplan:updated", this.onWSEvent);
   }
 
   ionViewWillLeave() {
-    this.websocketService.off("mealPlan:received", this.onWSEvent);
-    this.websocketService.off("mealPlan:removed", this.onWSEvent);
+    this.websocketService.off("mealplan:updated", this.onWSEvent);
   }
 
   onWSEvent = () => {
     this.loadPlans();
   };
 
-  refresh(refresher: any) {
-    this.loadPlans().then(
-      () => {
-        refresher.target.complete();
-      },
-      () => {
-        refresher.target.complete();
-      },
-    );
-  }
-
-  async loadMe() {
-    const me = await this.trpcService.handle(
-      this.trpcService.trpc.users.getMe.query(),
-    );
-    if (!me) return;
-
-    this.me = me;
-  }
-
-  async loadPlans() {
-    const mealPlans = await this.trpcService.handle(
-      this.trpcService.trpc.mealPlans.getMealPlans.query(),
-    );
-    if (!mealPlans) return;
-
-    this.mealPlans = mealPlans.sort((a, b) => {
-      return a.title.localeCompare(b.title);
-    });
+  loadPlans() {
+    this.mealPlansQuery.refresh();
   }
 
   async newMealPlan() {

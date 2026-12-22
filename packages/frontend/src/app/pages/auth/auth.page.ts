@@ -1,5 +1,10 @@
-import { Component, Input, inject } from "@angular/core";
-import { ActivatedRoute } from "@angular/router";
+import {
+  Component,
+  Input,
+  inject,
+  ChangeDetectionStrategy,
+} from "@angular/core";
+import { ActivatedRoute, Router } from "@angular/router";
 import {
   NavController,
   AlertController,
@@ -9,48 +14,69 @@ import { TranslateService } from "@ngx-translate/core";
 
 import { IS_SELFHOST } from "../../../environments/environment";
 
-import { EventName, EventService } from "~/services/event.service";
-import { UserService } from "~/services/user.service";
-import { LoadingService } from "~/services/loading.service";
-import { MessagingService } from "~/services/messaging.service";
-import { RouteMap, AuthType } from "~/services/util.service";
-import { CapabilitiesService } from "~/services/capabilities.service";
-import { TRPCService } from "../../services/trpc.service";
+import { AuthSessionService } from "../../services/auth-session.service";
+import { RouteMap, AuthType } from "../../services/util.service";
+import { ServerActionsService } from "../../services/server-actions.service";
 import { appIdbStorageManager } from "../../utils/appIdbStorageManager";
 import type { SessionDTO } from "@recipesage/prisma";
-import { SwCommunicationService } from "../../services/sw-communication.service";
 import { SHARED_UI_IMPORTS } from "../../providers/shared-ui.provider";
+import { createBusyState } from "../../utils/createBusyState";
 import { SignInWithGoogleComponent } from "../../components/sign-in-with-google/sign-in-with-google.component";
+import { SignInWithAppleComponent } from "../../components/sign-in-with-apple/sign-in-with-apple.component";
 import { LogoIconComponent } from "../../components/logo-icon/logo-icon.component";
 import { TosClickwrapAgreementComponent } from "../../components/tos-clickwrap-agreement/tos-clickwrap-agreement.component";
-import { WebsocketService } from "../../services/websocket.service";
+import { TextInputComponent } from "../../components/forms/text-input/text-input.component";
+import {
+  IonHeader,
+  IonToolbar,
+  IonButtons,
+  IonButton,
+  IonIcon,
+  IonMenuButton,
+  IonBackButton,
+  IonTitle,
+  IonContent,
+  IonList,
+  IonSpinner,
+} from "@ionic/angular";
+import { closeOutline, eyeOutline, eyeOffOutline } from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "page-auth",
   templateUrl: "auth.page.html",
   styleUrls: ["auth.page.scss"],
-  providers: [UserService],
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
     ...SHARED_UI_IMPORTS,
     SignInWithGoogleComponent,
+    SignInWithAppleComponent,
     LogoIconComponent,
     TosClickwrapAgreementComponent,
+    TextInputComponent,
+    IonHeader,
+    IonToolbar,
+    IonButtons,
+    IonButton,
+    IonIcon,
+    IonMenuButton,
+    IonBackButton,
+    IonTitle,
+    IonContent,
+    IonList,
+    IonSpinner,
   ],
 })
 export class AuthPage {
-  private events = inject(EventService);
   private translate = inject(TranslateService);
   private modalCtrl = inject(ModalController);
   private navCtrl = inject(NavController);
-  private loadingService = inject(LoadingService);
-  private messagingService = inject(MessagingService);
-  private capabilitiesService = inject(CapabilitiesService);
-  private swCommunicationService = inject(SwCommunicationService);
-  private websocketService = inject(WebsocketService);
+  private authSessionService = inject(AuthSessionService);
   private alertCtrl = inject(AlertController);
   private route = inject(ActivatedRoute);
-  private trpcService = inject(TRPCService);
+  private router = inject(Router);
+  private serverActionsService = inject(ServerActionsService);
 
   @Input() startWithRegister?: boolean;
 
@@ -66,10 +92,19 @@ export class AuthPage {
 
   isInModal = false;
 
+  showBack = false;
+  defaultBackHref: string = RouteMap.GetStartedPage.getPath();
+
   revealPassword = false;
-  loading = false;
+  loggingIn = createBusyState();
 
   constructor() {
+    addIcons({ closeOutline, eyeOutline, eyeOffOutline });
+
+    if (this.router.getCurrentNavigation()?.extras.state?.showBack) {
+      this.showBack = true;
+    }
+
     if (this.route.snapshot.paramMap.get("authType") === AuthType.Register) {
       this.showLogin = false;
     } else {
@@ -114,6 +149,8 @@ export class AuthPage {
   }
 
   async auth() {
+    if (this.loggingIn.busy()) return;
+
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!this.showLogin && !emailRegex.test(this.email)) {
       this.presentAlert("generic.error", "pages.auth.error.invalidEmail");
@@ -140,126 +177,99 @@ export class AuthPage {
       return;
     }
 
-    const loading = this.loadingService.start();
-    this.loading = true;
-
-    const response = this.showLogin
-      ? await this.trpcService.handle(
-          this.trpcService.trpc.users.login.mutate({
-            email: this.email,
-            password: this.password,
-          }),
-          {
-            403: () =>
-              this.presentAlert(
-                "generic.error",
-                "pages.auth.error.incorrectPassword",
-              ),
-            404: () =>
-              this.presentAlert(
-                "generic.error",
-                "pages.auth.error.incorrectEmail",
-              ),
-            409: () =>
-              this.presentAlert("generic.error", "pages.auth.error.ssoAccount"),
-          },
-        )
-      : await this.trpcService.handle(
-          this.trpcService.trpc.users.register.mutate({
-            name: this.name,
-            email: this.email,
-            password: this.password,
-          }),
-          {
-            400: () =>
-              this.presentAlert(
-                "generic.error",
-                "pages.auth.error.invalidEmailPassword",
-              ),
-            403: () =>
-              this.presentAlert(
-                "generic.error",
-                "pages.auth.error.registrationDisabled",
-              ),
-            409: () =>
-              this.presentAlert("generic.error", "pages.auth.error.emailTaken"),
-          },
-        );
-    loading.dismiss();
-    this.loading = false;
+    const response = await this.loggingIn.run(() =>
+      this.showLogin
+        ? this.serverActionsService.users.login(
+            {
+              email: this.email,
+              password: this.password,
+            },
+            {
+              403: () =>
+                this.presentAlert(
+                  "generic.error",
+                  "pages.auth.error.incorrectPassword",
+                ),
+              404: () =>
+                this.presentAlert(
+                  "generic.error",
+                  "pages.auth.error.incorrectEmail",
+                ),
+              409: () =>
+                this.presentAlert(
+                  "generic.error",
+                  "pages.auth.error.ssoAccount",
+                ),
+            },
+          )
+        : this.serverActionsService.users.register(
+            {
+              name: this.name,
+              email: this.email,
+              password: this.password,
+            },
+            {
+              400: () =>
+                this.presentAlert(
+                  "generic.error",
+                  "pages.auth.error.invalidEmailPassword",
+                ),
+              403: () =>
+                this.presentAlert(
+                  "generic.error",
+                  "pages.auth.error.registrationDisabled",
+                ),
+              409: () =>
+                this.presentAlert(
+                  "generic.error",
+                  "pages.auth.error.emailTaken",
+                ),
+            },
+          ),
+    );
     if (!response) return;
 
-    localStorage.setItem("token", response.token);
-    const lastUserId = await appIdbStorageManager.getLastSessionUserId();
-    if (lastUserId !== response.userId) {
-      await appIdbStorageManager.deleteAllData();
-    }
-    await appIdbStorageManager.setSession(response);
-    this.swCommunicationService.triggerFullCacheSync();
+    await this.authSessionService.startSession(response);
 
-    this.capabilitiesService.updateCapabilities();
-    this.websocketService.triggerReconnect();
-
-    if (
-      "Notification" in window &&
-      (Notification as any).permission === "granted"
-    ) {
-      this.messagingService.requestNotifications();
-    }
-
-    this.events.publish(EventName.Auth);
-    this.close();
+    await this.finishAuth(response.isNewUser);
   }
 
-  async signInWithGoogleComplete(session: SessionDTO) {
-    localStorage.setItem("token", session.token);
-    const lastUserId = await appIdbStorageManager.getLastSessionUserId();
-    if (lastUserId !== session.userId) {
-      await appIdbStorageManager.deleteAllData();
-    }
-    await appIdbStorageManager.setSession(session);
-    this.swCommunicationService.triggerFullCacheSync();
-
-    this.capabilitiesService.updateCapabilities();
-    this.websocketService.triggerReconnect();
-
-    if (
-      "Notification" in window &&
-      (Notification as any).permission === "granted"
-    ) {
-      this.messagingService.requestNotifications();
-    }
-
-    this.events.publish(EventName.Auth);
-    this.close();
-  }
-
-  async forgotPassword() {
-    if (!this.email) {
-      await this.presentAlert("generic.error", "pages.auth.error.invalidEmail");
+  private async finishAuth(isNewUser?: boolean) {
+    if (isNewUser && !this.isSelfHost && !this.isInModal) {
+      this.navCtrl.navigateRoot(RouteMap.WelcomeFlowPage.getPath());
       return;
     }
 
-    const loading = this.loadingService.start();
+    this.close();
+  }
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.users.forgotPassword.mutate({
+  onSsoAccountNotFound() {
+    this.presentAlert("generic.error", "pages.auth.error.incorrectEmail");
+  }
+
+  signInWithGoogleComplete(session: SessionDTO) {
+    return this.completeSsoSignIn(session);
+  }
+
+  signInWithAppleComplete(session: SessionDTO) {
+    return this.completeSsoSignIn(session);
+  }
+
+  private async completeSsoSignIn(session: SessionDTO) {
+    await this.authSessionService.startSession(session);
+
+    await this.finishAuth(session.isNewUser);
+  }
+
+  async forgotPassword() {
+    await this.navCtrl.navigateForward(RouteMap.ForgotPasswordPage.getPath(), {
+      state: {
         email: this.email,
-      }),
-      {
-        404: () =>
-          this.presentAlert("generic.error", "pages.auth.error.incorrectEmail"),
       },
-    );
+    });
 
-    loading.dismiss();
-
-    if (!response) return;
-
-    await this.presentAlert(
-      "pages.auth.forgot.alert.header",
-      "pages.auth.forgot.alert.message",
-    );
+    const isInModal = await this.modalCtrl.getTop();
+    if (isInModal) await this.modalCtrl.dismiss();
   }
 
   showLegal(e: Event) {
@@ -282,7 +292,7 @@ export class AuthPage {
     localStorage.removeItem("token");
     await appIdbStorageManager.deleteAllData();
 
-    this.navCtrl.navigateRoot(RouteMap.WelcomePage.getPath());
+    this.navCtrl.navigateRoot(RouteMap.AuthPage.getPath(AuthType.Login));
 
     this.modalCtrl.dismiss();
   }

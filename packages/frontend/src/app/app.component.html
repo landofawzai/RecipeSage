@@ -1,17 +1,23 @@
-<ngx-loading-bar [includeSpinner]="false"></ngx-loading-bar>
-
 <ion-app>
   <ion-split-pane
     contentId="main-content"
-    [disabled]="!isLoggedIn || !preferences[preferenceKeys.EnableSplitPane]"
+    [disabled]="
+      inCookMode ||
+      !isLoggedIn ||
+      useNativeTabBar ||
+      !preferences[preferenceKeys.EnableSplitPane]
+    "
     when="(min-width: 1200px)"
   >
     <ion-menu
       (ionWillOpen)="updateNavList()"
+      [disabled]="inCookMode || useNativeTabBar"
+      [swipeGesture]="menuSwipeEnabled"
       contentId="main-content"
       type="overlay"
       [class]="{
         cookingToolbarOpen: cookingToolbarService.pinnedRecipes.length > 0,
+        timersToolbarOpen: timerService.timers.length > 0,
       }"
     >
       <ion-header>
@@ -23,7 +29,7 @@
             @if (!isSelfHost) {
               <img
                 src="assets/recipesage-white-trimmed.png"
-                alt="RecipeSage Logo"
+                alt="RecipeSage"
                 style="display: inline-block"
                 height="40px"
               />
@@ -35,16 +41,17 @@
         <ion-list>
           @for (p of navList; track p) {
             <ion-menu-toggle auto-hide="false">
-              <ion-item [routerDirection]="'root'" [routerLink]="[p.url]">
+              <ion-item
+                [routerDirection]="'root'"
+                [routerLink]="[p.url]"
+                [replaceUrl]="true"
+              >
                 <ion-icon slot="start" [name]="p.icon"></ion-icon>
                 <ion-label class="ion-text-wrap">
                   {{ p.title }}
                 </ion-label>
-                @if (p.id === "people" && friendRequestCount) {
-                  <ion-badge>{{ friendRequestCount }}</ion-badge>
-                }
-                @if (p.id === "inbox" && inboxCount) {
-                  <ion-badge>{{ inboxCount }}</ion-badge>
+                @if (p.id === "people" && peopleBadgeCount) {
+                  <ion-badge>{{ peopleBadgeCount }}</ion-badge>
                 }
               </ion-item>
             </ion-menu-toggle>
@@ -65,14 +72,25 @@
     </ion-menu>
     <ion-router-outlet
       id="main-content"
+      (stackDidChange)="updateMenuSwipe(); updateNativeTabSelection()"
       [animated]="enableAnimations"
       [class]="{
         cookingToolbarOpen: cookingToolbarService.pinnedRecipes.length > 0,
+        timersToolbarOpen: timerService.timers.length > 0,
       }"
     ></ion-router-outlet>
 
     @if (cookingToolbarService.pinnedRecipes.length > 0) {
       <cooking-toolbar></cooking-toolbar>
     }
+
+    @if (timerService.timers.length > 0) {
+      <timers-toolbar
+        [class.aboveCookingToolbar]="
+          cookingToolbarService.pinnedRecipes.length > 0
+        "
+      ></timers-toolbar>
+    }
   </ion-split-pane>
+  <linux-update-alert></linux-update-alert>
 </ion-app>

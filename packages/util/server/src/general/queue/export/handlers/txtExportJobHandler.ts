@@ -1,4 +1,4 @@
-import type { JobSummary } from "@recipesage/prisma";
+import type { ExportJobSummary } from "@recipesage/prisma";
 import { RecipeSummary } from "@recipesage/prisma";
 import { PassThrough, Readable } from "stream";
 import {
@@ -9,6 +9,7 @@ import {
 import dedent from "ts-dedent";
 import { transformRecipeImageUrlForSelfhost } from "../../../transformRecipeImageUrlForSelfhost";
 import { pipeline } from "stream/promises";
+import { stripImageTokens } from "@recipesage/util/shared";
 
 async function* process(
   recipes: AsyncIterable<RecipeSummary>,
@@ -37,11 +38,30 @@ async function* process(
       Url: ${recipe.url}
       Folder: ${recipe.folder}
       Ingredients: ${recipe.ingredients}
-      Instructions: ${recipe.instructions}
-      Notes: ${recipe.notes}
+      Instructions: ${stripImageTokens(recipe.instructions)}
+      Notes: ${stripImageTokens(recipe.notes)}
       CreatedAt: ${recipe.createdAt}
       UpdatedAt: ${recipe.updatedAt}
       Rating: ${recipe.rating}
+      NutritionServingSize: ${recipe.nutritionServingSize}
+      NutritionCalories: ${recipe.nutritionCalories}
+      NutritionTotalFat: ${recipe.nutritionTotalFat}
+      NutritionSaturatedFat: ${recipe.nutritionSaturatedFat}
+      NutritionTransFat: ${recipe.nutritionTransFat}
+      NutritionPolyunsaturatedFat: ${recipe.nutritionPolyunsaturatedFat}
+      NutritionMonounsaturatedFat: ${recipe.nutritionMonounsaturatedFat}
+      NutritionCholesterol: ${recipe.nutritionCholesterol}
+      NutritionSodium: ${recipe.nutritionSodium}
+      NutritionTotalCarbs: ${recipe.nutritionTotalCarbs}
+      NutritionDietaryFiber: ${recipe.nutritionDietaryFiber}
+      NutritionTotalSugars: ${recipe.nutritionTotalSugars}
+      NutritionAddedSugars: ${recipe.nutritionAddedSugars}
+      NutritionProtein: ${recipe.nutritionProtein}
+      NutritionVitaminD: ${recipe.nutritionVitaminD}
+      NutritionCalcium: ${recipe.nutritionCalcium}
+      NutritionIron: ${recipe.nutritionIron}
+      NutritionPotassium: ${recipe.nutritionPotassium}
+      NutritionOtherDetails: ${recipe.nutritionOtherDetails}
       Labels: ${recipe.recipeLabels.map((recipeLabel) => recipeLabel.label.title).join(", ")}
       Images: ${images.join(" ")}
       \r\n
@@ -55,7 +75,7 @@ async function* process(
 }
 
 export async function txtExportJobHandler(
-  job: JobSummary,
+  job: ExportJobSummary,
   recipes: AsyncIterable<RecipeSummary>,
   onProgress: (processedCount: number) => void,
 ): Promise<StorageObjectRecord> {

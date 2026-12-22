@@ -1,10 +1,5 @@
-import type {
-  JobMeta,
-  JobSummary,
-  Prisma,
-  RecipeSummary,
-} from "@recipesage/prisma";
-import type { JobQueueItem } from "../JobQueueItem";
+import type { ExportJobMeta, JobSummary, Prisma } from "@recipesage/prisma";
+import type { StandardJobQueueItem } from "../JobQueueItem";
 import * as Sentry from "@sentry/node";
 import {
   JobStatus,
@@ -22,6 +17,7 @@ import {
   convertJobProgress,
   updateJobProgress,
 } from "../../jobs/updateJobProgress";
+import { convertPrismaDateToDatestampNullable } from "../../../db";
 
 const EXPORT_JOB_STEP_COUNT = 1;
 
@@ -32,15 +28,13 @@ const JOB_PROGRESS_UPDATE_PERIOD_SECONDS = 3;
 
 export const processExportJob = async (
   job: JobSummary,
-  _jobQueueItem: JobQueueItem,
+  _jobQueueItem: StandardJobQueueItem,
 ) => {
-  const jobMeta = job.meta;
-
-  if (!jobMeta || job.type !== JobType.EXPORT) {
-    throw new Error(
-      "Export processor received a non-export job or job without meta",
-    );
+  if (job.type !== JobType.EXPORT) {
+    throw new Error("Export processor received a non-export job");
   }
+
+  const jobMeta = job.meta;
 
   const whereClause: Prisma.RecipeWhereInput = {
     userId: job.userId,
@@ -66,8 +60,14 @@ export const processExportJob = async (
     {
       batchSize: 100,
       prefill: 100,
+      batchTransformer: async (
+        batch: Prisma.RecipeGetPayload<typeof recipeSummary>[],
+      ) =>
+        batch.map((recipe) =>
+          convertPrismaDateToDatestampNullable(recipe, "lastMadeAt"),
+        ),
     },
-  ) as unknown as AsyncIterable<RecipeSummary>;
+  );
 
   const onProgress = throttleDropPromise(async (processedCount: number) => {
     try {
@@ -112,7 +112,7 @@ export const processExportJob = async (
         exportStorageBucket: storageRecord.bucket,
         exportStorageKey: storageRecord.key,
         exportDownloadUrl: storageRecord.location,
-      } satisfies JobMeta,
+      } satisfies ExportJobMeta,
     },
   });
 };

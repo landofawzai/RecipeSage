@@ -1,15 +1,19 @@
-import { StorageObjectRecord, writeBuffer, writeStream } from "./index";
+import { StorageObjectRecord, writeBuffer } from "./index";
 import { ObjectTypes } from "./shared";
+import { AbortError } from "node-fetch";
 import {
   fetchURL,
+  FetchTimeoutError,
   transformImageBuffer,
-  transformImageStream,
+  transformImageFile,
+  fetchBufferViaScrapfly,
 } from "../general";
 import { sanitizeFilePath } from "./sanitizeFilePath";
-import { createReadStream } from "fs";
-import { PassThrough, type Readable } from "stream";
-import { pipeline } from "stream/promises";
+import { ImageFetchError } from "./imageFetchError";
+import { buffer as streamToBuffer } from "stream/consumers";
+import { Readable } from "stream";
 import type { ReadableStream } from "stream/web";
+import type { FitEnum } from "sharp";
 
 const HIGH_RES_IMG_CONVERSION_WIDTH = 1024;
 const HIGH_RES_IMG_CONVERSION_HEIGHT = 1024;
@@ -20,18 +24,65 @@ const LOW_RES_IMG_CONVERSION_HEIGHT = 200;
 const LOW_RES_IMG_CONVERSION_QUALITY = 55;
 
 const WRITE_IMAGE_URL_TIMEOUT_SECONDS = 15;
+const SCRAPFLY_FALLBACK_STATUSES = new Set([403, 429, 503]);
+
+const resolveConversionOptions = (
+  highResConversion: boolean,
+): {
+  width: number;
+  height: number;
+  quality: number;
+  fit: keyof FitEnum;
+} =>
+  highResConversion
+    ? {
+        width: HIGH_RES_IMG_CONVERSION_WIDTH,
+        height: HIGH_RES_IMG_CONVERSION_HEIGHT,
+        quality: HIGH_RES_IMG_CONVERSION_QUALITY,
+        fit: "inside",
+      }
+    : {
+        width: LOW_RES_IMG_CONVERSION_WIDTH,
+        height: LOW_RES_IMG_CONVERSION_HEIGHT,
+        quality: LOW_RES_IMG_CONVERSION_QUALITY,
+        fit: "cover",
+      };
+
 export const writeImageURL = async (
   objectType: ObjectTypes,
   url: string,
   highResConversion: boolean,
 ): Promise<StorageObjectRecord> => {
-  const response = await fetchURL(url, {
-    timeout: WRITE_IMAGE_URL_TIMEOUT_SECONDS * 1000,
-  });
-  if (response.status !== 200 || !response.body)
-    throw new Error(`Could not fetch image: ${response.status}`);
+  try {
+    const response = await fetchURL(url, {
+      timeout: WRITE_IMAGE_URL_TIMEOUT_SECONDS * 1000,
+    });
 
-  return writeImageStream(objectType, response.body, highResConversion);
+    if (response.status === 200 && response.body) {
+      return await writeImageStream(
+        objectType,
+        response.body,
+        highResConversion,
+      );
+    }
+
+    if (
+      SCRAPFLY_FALLBACK_STATUSES.has(response.status) &&
+      process.env.SCRAPFLY_API_KEY
+    ) {
+      const buffer = await fetchBufferViaScrapfly(url);
+      return await writeImageStream(
+        objectType,
+        Readable.from(buffer),
+        highResConversion,
+      );
+    }
+
+    throw new ImageFetchError(response.status);
+  } catch (e) {
+    if (e instanceof AbortError) throw new FetchTimeoutError(url);
+    throw e;
+  }
 };
 
 export const writeImageFile = async (
@@ -45,13 +96,18 @@ export const writeImageFile = async (
     filePath: filePath,
   });
 
-  const result = await writeImageStream(
-    objectType,
-    createReadStream(normalizedPath),
-    highResConversion,
+  const { width, height, quality, fit } =
+    resolveConversionOptions(highResConversion);
+
+  const converted = await transformImageFile(
+    normalizedPath,
+    width,
+    height,
+    quality,
+    fit,
   );
 
-  return result;
+  return writeBuffer(objectType, converted, "image/jpeg");
 };
 
 export const writeImageStream = async (
@@ -59,35 +115,24 @@ export const writeImageStream = async (
   inputStream: Readable | ReadableStream | NodeJS.ReadableStream,
   highResConversion: boolean,
 ): Promise<StorageObjectRecord> => {
-  const height = highResConversion
-    ? HIGH_RES_IMG_CONVERSION_HEIGHT
-    : LOW_RES_IMG_CONVERSION_HEIGHT;
-  const width = highResConversion
-    ? HIGH_RES_IMG_CONVERSION_WIDTH
-    : LOW_RES_IMG_CONVERSION_WIDTH;
-  const quality = highResConversion
-    ? HIGH_RES_IMG_CONVERSION_QUALITY
-    : LOW_RES_IMG_CONVERSION_QUALITY;
+  const { width, height, quality, fit } =
+    resolveConversionOptions(highResConversion);
 
-  const write = new PassThrough();
-
-  const pipelinePromise = pipeline(
-    inputStream,
-    transformImageStream(
-      width,
-      height,
-      quality,
-      highResConversion ? "inside" : "cover",
-    ),
-    write,
+  // Buffer the full input before transform so HEIC can be detected and
+  // pre-decoded via heif-convert (Sharp's prebuilt libvips cannot decode HEVC).
+  const inputBuffer = await streamToBuffer(
+    inputStream as Readable | ReadableStream,
   );
 
-  const [result] = await Promise.all([
-    writeStream(objectType, write, "image/jpeg"),
-    pipelinePromise,
-  ]);
+  const converted = await transformImageBuffer(
+    inputBuffer,
+    width,
+    height,
+    quality,
+    fit,
+  );
 
-  return result;
+  return writeBuffer(objectType, converted, "image/jpeg");
 };
 
 /**
@@ -98,22 +143,15 @@ export const writeImageBuffer = async (
   buffer: Buffer,
   highResConversion: boolean,
 ): Promise<StorageObjectRecord> => {
-  const height = highResConversion
-    ? HIGH_RES_IMG_CONVERSION_HEIGHT
-    : LOW_RES_IMG_CONVERSION_HEIGHT;
-  const width = highResConversion
-    ? HIGH_RES_IMG_CONVERSION_WIDTH
-    : LOW_RES_IMG_CONVERSION_WIDTH;
-  const quality = highResConversion
-    ? HIGH_RES_IMG_CONVERSION_QUALITY
-    : LOW_RES_IMG_CONVERSION_QUALITY;
+  const { width, height, quality, fit } =
+    resolveConversionOptions(highResConversion);
 
   const converted = await transformImageBuffer(
     buffer,
     width,
     height,
     quality,
-    highResConversion ? "inside" : "cover",
+    fit,
   );
 
   const result = await writeBuffer(objectType, converted, "image/jpeg");

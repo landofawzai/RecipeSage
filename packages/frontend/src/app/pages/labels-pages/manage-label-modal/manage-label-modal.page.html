@@ -6,78 +6,159 @@
 
     <ion-buttons slot="end">
       <ion-button (click)="cancel()">
-        <ion-icon name="close" slot="icon-only"></ion-icon>
+        <ion-icon name="close-outline" slot="icon-only"></ion-icon>
       </ion-button>
     </ion-buttons>
   </ion-toolbar>
 </ion-header>
 
-<ion-content class="ion-padding">
-  <ion-item lines="none">
-    <ion-icon name="pricetag" slot="start"></ion-icon>
-    <ion-label>
-      <h2 class="ion-text-capitalize">{{ label.title }}</h2>
-      <p>
-        <span>
-          {{
-            "pages.manageLabelModal.recipeCount"
-              | translate: { count: label._count.recipeLabels }
-          }}
-        </span>
-        <br />
-        @if (label.labelGroup) {
-          <span>
-            {{
-              "pages.manageLabelModal.group"
-                | translate: { title: label.labelGroup.title }
-            }}
-          </span>
-        }
-        @if (!label.labelGroup) {
-          <span> {{ "pages.manageLabelModal.noGroup" | translate }} </span>
-        }
-        <br />
-        <span>
-          {{
-            "pages.manageLabelModal.createdAt"
-              | translate: { dateString: createdAt }
-          }}
-        </span>
-        <br />
-      </p>
-    </ion-label>
-  </ion-item>
+<ion-content class="ion-padding grouped-content">
+  <ion-list inset="true">
+    <ion-item-group>
+      <ion-item>
+        <ion-icon name="pricetag-outline" slot="start"></ion-icon>
+        <ion-label>
+          <h2 class="ion-text-capitalize">{{ label.title }}</h2>
+          <p>
+            <span>
+              {{
+                "pages.manageLabelModal.recipeCount"
+                  | translate: { count: label._count.recipeLabels }
+              }}
+            </span>
+            <br />
+            @if (label.labelGroup) {
+              <span>
+                {{
+                  "pages.manageLabelModal.group"
+                    | translate: { title: label.labelGroup.title }
+                }}
+              </span>
+            }
+            @if (!label.labelGroup) {
+              <span> {{ "pages.manageLabelModal.noGroup" | translate }} </span>
+            }
+            <br />
+            <span>
+              {{
+                "pages.manageLabelModal.createdAt"
+                  | translate: { dateString: createdAt }
+              }}
+            </span>
+          </p>
+        </ion-label>
+      </ion-item>
+    </ion-item-group>
+  </ion-list>
 
-  <br /><br />
+  <ion-list inset="true">
+    <ion-item-group>
+      <ion-item button [detail]="false" (click)="view()">
+        <ion-icon name="folder-open-outline" slot="start"></ion-icon>
+        <ion-label>{{ "pages.manageLabelModal.view" | translate }}</ion-label>
+      </ion-item>
+      <ion-item
+        button
+        [detail]="false"
+        (click)="rename()"
+        [disabled]="renaming.busy()"
+      >
+        <ion-icon name="create-outline" slot="start"></ion-icon>
+        <ion-label>{{ "pages.manageLabelModal.rename" | translate }}</ion-label>
+        @if (renaming.busy()) {
+          <ion-spinner slot="end" name="crescent"></ion-spinner>
+        }
+      </ion-item>
+      <ion-item
+        button
+        [detail]="false"
+        (click)="merge()"
+        [disabled]="merging.busy()"
+      >
+        <ion-icon name="git-network-outline" slot="start"></ion-icon>
+        <ion-label>{{ "pages.manageLabelModal.merge" | translate }}</ion-label>
+        @if (merging.busy()) {
+          <ion-spinner slot="end" name="crescent"></ion-spinner>
+        }
+      </ion-item>
+    </ion-item-group>
+  </ion-list>
 
-  {{ "pages.manageLabelModal.warning" | translate }}
+  <ion-list inset="true">
+    <ion-item-group>
+      <ion-item
+        button
+        [detail]="false"
+        (click)="delete()"
+        [disabled]="deleting.busy()"
+      >
+        <ion-icon name="trash-outline" color="danger" slot="start"></ion-icon>
+        <ion-label color="danger">
+          {{ "pages.manageLabelModal.delete" | translate }}
+        </ion-label>
+        @if (deleting.busy()) {
+          <ion-spinner slot="end" name="crescent" color="danger"></ion-spinner>
+        }
+      </ion-item>
+      <ion-item
+        button
+        [detail]="false"
+        (click)="deleteWithRecipes()"
+        [disabled]="deletingWithRecipes.busy()"
+      >
+        <ion-icon name="trash-outline" color="danger" slot="start"></ion-icon>
+        <ion-label color="danger">
+          {{ "pages.manageLabelModal.deleteWithRecipes" | translate }}
+        </ion-label>
+        @if (deletingWithRecipes.busy()) {
+          <ion-spinner slot="end" name="crescent" color="danger"></ion-spinner>
+        }
+      </ion-item>
+    </ion-item-group>
+  </ion-list>
 </ion-content>
 
-<ion-footer class="ion-padding">
-  <ion-button expand="block" (click)="view()">
-    <ion-icon name="folder-open" slot="start"></ion-icon>
-    <ion-label>{{ "pages.manageLabelModal.view" | translate }}</ion-label>
-  </ion-button>
+<alert-modal
+  [(isOpen)]="isRenameModalOpen"
+  header="{{
+    'pages.manageLabelModal.rename.header' | translate: { name: label.title }
+  }}"
+  (confirmed)="submitRename()"
+>
+  <ng-template>
+    <text-input
+      [(ngModel)]="renameInput"
+      placeholder="{{
+        'pages.manageLabelModal.rename.placeholder' | translate
+      }}"
+    ></text-input>
+  </ng-template>
+</alert-modal>
 
-  <ion-button expand="block" (click)="rename()">
-    <ion-icon name="create" slot="start"></ion-icon>
-    <ion-label>{{ "pages.manageLabelModal.rename" | translate }}</ion-label>
-  </ion-button>
-
-  <ion-button expand="block" (click)="merge()">
-    <ion-icon name="git-network" slot="start"></ion-icon>
-    <ion-label>{{ "pages.manageLabelModal.merge" | translate }}</ion-label>
-  </ion-button>
-
-  <ion-button expand="block" color="danger" (click)="delete()">
-    <ion-icon name="trash" slot="start"></ion-icon>
-    <ion-label>{{ "pages.manageLabelModal.delete" | translate }}</ion-label>
-  </ion-button>
-
-  <ion-button expand="block" color="danger" (click)="deleteWithRecipes()">
-    <ion-icon name="trash" slot="start"></ion-icon>
-    <ion-label>{{
-      "pages.manageLabelModal.deleteWithRecipes" | translate
-    }}</ion-label>
-  </ion-button>
-</ion-footer>
+<alert-modal
+  [(isOpen)]="isMergeModalOpen"
+  header="{{
+    'pages.manageLabelModal.merge.header' | translate: { title: label.title }
+  }}"
+  confirmLabel="{{ 'generic.confirm' | translate }}"
+  (confirmed)="submitMerge()"
+>
+  <ng-template>
+    <p>
+      {{
+        "pages.manageLabelModal.merge.subHeader"
+          | translate: { title: label.title }
+      }}
+    </p>
+    <p>
+      {{
+        "pages.manageLabelModal.merge.message"
+          | translate: { title: label.title }
+      }}
+    </p>
+    <text-input
+      [(ngModel)]="mergeInput"
+      placeholder="{{ 'pages.manageLabelModal.merge.placeholder' | translate }}"
+    ></text-input>
+  </ng-template>
+</alert-modal>

@@ -1,4 +1,6 @@
-import { Capabilities } from "@recipesage/util/shared";
+import { Capabilities, SubscriptionPlatform } from "@recipesage/util/shared";
+
+export { SubscriptionPlatform };
 
 export const CAPABILITY_GRACE_PERIOD = 7;
 export const MULTIPLE_IMAGES_UNLOCKED_LIMIT = 10;
@@ -19,6 +21,7 @@ export const SUBSCRIPTION_MODELS = {
       Capabilities.MultipleImages,
       Capabilities.ExpandablePreviews,
       Capabilities.AssistantMoreMessages,
+      Capabilities.MoreUsageCredits,
     ],
   },
   [SubscriptionModelName.PyoYearly]: {
@@ -29,6 +32,7 @@ export const SUBSCRIPTION_MODELS = {
       Capabilities.MultipleImages,
       Capabilities.ExpandablePreviews,
       Capabilities.AssistantMoreMessages,
+      Capabilities.MoreUsageCredits,
     ],
   },
   [SubscriptionModelName.PyoSingle]: {
@@ -39,6 +43,7 @@ export const SUBSCRIPTION_MODELS = {
       Capabilities.MultipleImages,
       Capabilities.ExpandablePreviews,
       Capabilities.AssistantMoreMessages,
+      Capabilities.MoreUsageCredits,
     ],
   },
   [SubscriptionModelName.Forever]: {
@@ -49,6 +54,7 @@ export const SUBSCRIPTION_MODELS = {
       Capabilities.MultipleImages,
       Capabilities.ExpandablePreviews,
       Capabilities.AssistantMoreMessages,
+      Capabilities.MoreUsageCredits,
     ],
   },
 };

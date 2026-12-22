@@ -1,26 +1,29 @@
-import { Worker, Queue } from "bullmq";
+import { Worker, Queue, type JobsOptions } from "bullmq";
 import * as Sentry from "@sentry/node";
 import type { JobQueueItem } from "./JobQueueItem";
-import { prisma } from "@recipesage/prisma";
-import { JobStatus } from "@recipesage/prisma";
+import { JOB_RESULT_CODES } from "@recipesage/util/shared";
+import { markJobFailed } from "../jobs/markJobFailed";
+import { getQueueRedisOptions } from "./getQueueRedisOptions";
 
 export * from "./JobQueueItem";
 export * from "./processWorkerJob";
+export * from "./imageDeletion/enqueueImageDeletion";
+export * from "./imageDeletion/getImageDeletionQueueWorker";
 
 const JOB_QUEUE_NAME = "rsJobQueue";
-const JOB_QUEUE_PREFIX = process.env.JOB_QUEUE_PREFIX || "rsJobQueue";
 
 let jobQueue: Queue<JobQueueItem, void> | undefined;
 export const getJobQueue = () => {
   if (jobQueue) return jobQueue;
 
+  const { connection, prefix } = getQueueRedisOptions();
+
   jobQueue = new Queue<JobQueueItem, void>(JOB_QUEUE_NAME, {
     connection: {
-      host: process.env.JOB_QUEUE_REDIS_HOST,
-      port: parseInt(process.env.JOB_QUEUE_REDIS_PORT || "6379"),
+      ...connection,
       enableOfflineQueue: false,
     },
-    prefix: JOB_QUEUE_PREFIX,
+    prefix,
   });
 
   jobQueue.on("error", (err) => {
@@ -35,8 +38,8 @@ export const getJobQueue = () => {
   return jobQueue;
 };
 
-export const enqueueJob = (item: JobQueueItem) => {
-  return getJobQueue().add(`${Date.now()}-${Math.random()}`, item);
+export const enqueueJob = (item: JobQueueItem, options?: JobsOptions) => {
+  return getJobQueue().add(`${Date.now()}-${Math.random()}`, item, options);
 };
 
 let jobQueueWorker: Worker<JobQueueItem, void> | undefined;
@@ -51,11 +54,7 @@ export const getJobQueueWorker = () => {
 
   jobQueueWorker = new Worker<JobQueueItem, void>(JOB_QUEUE_NAME, WORKER_PATH, {
     autorun: false,
-    connection: {
-      host: process.env.JOB_QUEUE_REDIS_HOST,
-      port: parseInt(process.env.JOB_QUEUE_REDIS_PORT || "6379"),
-    },
-    prefix: JOB_QUEUE_PREFIX,
+    ...getQueueRedisOptions(),
     removeOnComplete: { count: 50 },
     removeOnFail: { count: 50 },
     concurrency: parseInt(process.env.JOB_QUEUE_CONCURRENCY || "1"),
@@ -75,23 +74,25 @@ export const getJobQueueWorker = () => {
     console.log(`Job ${job.id} has triggered the completed event`);
   });
 
-  jobQueueWorker.on("failed", (job) => {
+  jobQueueWorker.on("failed", (job, error) => {
     console.log(`Job ${job?.id} has triggered the failed event`);
 
-    if (job) {
-      prisma.job
-        .update({
-          where: {
-            id: job.data.jobId,
-          },
-          data: {
-            status: JobStatus.FAIL,
-          },
-        })
-        .catch((e) => {
-          console.error(e);
-          Sentry.captureException(e);
-        });
+    if (job && "jobId" in job.data && job.data.jobId) {
+      const jobId = job.data.jobId;
+
+      console.error(error);
+      Sentry.captureException(error, {
+        extra: {
+          jobId,
+          queueJobId: job.id,
+          attemptsMade: job.attemptsMade,
+        },
+      });
+
+      markJobFailed(jobId, JOB_RESULT_CODES.interrupted).catch((e) => {
+        console.error(e);
+        Sentry.captureException(e);
+      });
     }
   });
 

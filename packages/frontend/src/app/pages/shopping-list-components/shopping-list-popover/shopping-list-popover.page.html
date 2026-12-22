@@ -95,56 +95,87 @@
     {{ "pages.shoppingListPopover.actions.title" | translate }}
   </ion-list-header>
 
-  <ion-button (click)="print()" expand="block" size="small" class="ion-margin">
-    <ion-icon name="print" slot="start"></ion-icon>
-    {{ "pages.shoppingListPopover.print" | translate }}
-  </ion-button>
+  <ion-item
+    (click)="print()"
+    button
+    [detail]="false"
+    [disabled]="loadingPrintToken.busy()"
+  >
+    <ion-icon name="print-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.shoppingListPopover.print" | translate }}
+    </ion-label>
+    @if (loadingPrintToken.busy()) {
+      <ion-spinner slot="end" name="crescent"></ion-spinner>
+    }
+  </ion-item>
 
-  <ion-button
+  <ion-item (click)="showIgnoreModal()" button [detail]="false">
+    <ion-icon name="ban-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.shoppingLists.editIgnore" | translate }}
+    </ion-label>
+  </ion-item>
+
+  <ion-item
     [disabled]="!isOwner"
     (click)="updateList()"
-    expand="block"
-    size="small"
-    class="ion-margin"
+    button
+    [detail]="false"
   >
-    <ion-icon name="pencil" slot="start"></ion-icon>
-    {{ "pages.shoppingListPopover.update" | translate }}
-  </ion-button>
+    <ion-icon name="pencil-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.shoppingListPopover.update" | translate }}
+    </ion-label>
+  </ion-item>
 
-  <ion-button
+  <ion-item
     [disabled]="!isOwner"
     (click)="showCategoryOrderModal()"
-    expand="block"
-    size="small"
-    class="ion-margin"
+    button
+    [detail]="false"
   >
-    <ion-icon name="reorder-three" slot="start"></ion-icon>
-    {{ "pages.shoppingListPopover.categoryOrder" | translate }}
-  </ion-button>
+    <ion-icon name="reorder-three-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.shoppingListPopover.categoryOrder" | translate }}
+    </ion-label>
+  </ion-item>
 
   <ion-list-header>
     {{ "pages.shoppingListPopover.dangerZone.title" | translate }}
   </ion-list-header>
 
-  <ion-button
+  <ion-item
     (click)="removeAllItems()"
-    color="danger"
-    expand="block"
-    size="small"
-    class="ion-margin"
+    button
+    [detail]="false"
+    [disabled]="isBusy()"
   >
-    <ion-icon name="remove-circle" slot="start"></ion-icon>
-    {{ "pages.shoppingListPopover.removeAll" | translate }}
-  </ion-button>
+    <ion-icon
+      color="danger"
+      name="remove-circle-outline"
+      slot="start"
+    ></ion-icon>
+    <ion-label color="danger">
+      {{ "pages.shoppingListPopover.removeAll" | translate }}
+    </ion-label>
+    @if (removingAllItems.busy()) {
+      <ion-spinner slot="end" name="crescent" color="danger"></ion-spinner>
+    }
+  </ion-item>
 
-  <ion-button
+  <ion-item
     (click)="deleteList()"
-    color="danger"
-    expand="block"
-    size="small"
-    class="ion-margin"
+    button
+    [detail]="false"
+    [disabled]="isBusy()"
   >
-    <ion-icon name="trash" slot="start"></ion-icon>
-    {{ "pages.shoppingListPopover.delete" | translate }}
-  </ion-button>
+    <ion-icon color="danger" name="trash-outline" slot="start"></ion-icon>
+    <ion-label color="danger">
+      {{ "pages.shoppingListPopover.delete" | translate }}
+    </ion-label>
+    @if (deleting.busy()) {
+      <ion-spinner slot="end" name="crescent" color="danger"></ion-spinner>
+    }
+  </ion-item>
 </ion-list>

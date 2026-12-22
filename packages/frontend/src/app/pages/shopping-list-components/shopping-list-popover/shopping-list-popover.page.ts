@@ -1,4 +1,10 @@
-import { Component, Input, inject } from "@angular/core";
+import {
+  Component,
+  Input,
+  inject,
+  ChangeDetectionStrategy,
+  OnInit,
+} from "@angular/core";
 import {
   AlertController,
   NavController,
@@ -6,40 +12,92 @@ import {
   ModalController,
 } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
+import dayjs from "dayjs";
 
-import { LoadingService } from "~/services/loading.service";
-import { UtilService, RouteMap } from "~/services/util.service";
-import { PreferencesService } from "~/services/preferences.service";
+import { UtilService, RouteMap } from "../../../services/util.service";
+import { PreferencesService } from "../../../services/preferences.service";
 import {
   GlobalPreferenceKey,
   ShoppingListPreferenceKey,
 } from "@recipesage/util/shared";
 import { UpdateShoppingListModalPage } from "../update-shopping-list-modal/update-shopping-list-modal.page";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
-import {
+import type {
   ShoppingListItemSummary,
   ShoppingListSummary,
 } from "@recipesage/prisma";
-import { TRPCService } from "../../../services/trpc.service";
+import { ServerActionsService } from "../../../services/server-actions.service";
+import { createBusyState } from "../../../utils/createBusyState";
+import { preventPopoverBackdropDismissWhileBusy } from "../../../utils/preventPopoverBackdropDismissWhileBusy";
+import {
+  PrintTokenService,
+  type PrintableResource,
+} from "../../../services/print-token.service";
 import { ShoppingListCategoryOrderModalPage } from "../shopping-list-category-order-modal/shopping-list-category-order-modal.page";
+import { ShoppingListIgnoreModalPage } from "../shopping-list-ignore-modal/shopping-list-ignore-modal.page";
+import {
+  IonList,
+  IonListHeader,
+  IonItem,
+  IonSelect,
+  IonSelectOption,
+  IonToggle,
+  IonLabel,
+  IonIcon,
+  IonSpinner,
+} from "@ionic/angular";
+import {
+  banOutline,
+  pencilOutline,
+  printOutline,
+  removeCircleOutline,
+  reorderThreeOutline,
+  trashOutline,
+} from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "page-shopping-list-popover",
   templateUrl: "shopping-list-popover.page.html",
   styleUrls: ["shopping-list-popover.page.scss"],
-  imports: [...SHARED_UI_IMPORTS],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    IonList,
+    IonListHeader,
+    IonItem,
+    IonSelect,
+    IonSelectOption,
+    IonToggle,
+    IonLabel,
+    IonIcon,
+    IonSpinner,
+  ],
 })
-export class ShoppingListPopoverPage {
+export class ShoppingListPopoverPage implements OnInit {
+  constructor() {
+    addIcons({
+      banOutline,
+      pencilOutline,
+      printOutline,
+      removeCircleOutline,
+      reorderThreeOutline,
+      trashOutline,
+    });
+
+    preventPopoverBackdropDismissWhileBusy(() => this.isBusy());
+  }
+
   private navCtrl = inject(NavController);
   private translate = inject(TranslateService);
   private utilService = inject(UtilService);
   private preferencesService = inject(PreferencesService);
-  private loadingService = inject(LoadingService);
-  private trpcService = inject(TRPCService);
+  private serverActionsService = inject(ServerActionsService);
   private popoverCtrl = inject(PopoverController);
   private alertCtrl = inject(AlertController);
   private modalCtrl = inject(ModalController);
+  private printTokenService = inject(PrintTokenService);
 
   @Input({
     required: true,
@@ -57,21 +115,57 @@ export class ShoppingListPopoverPage {
     required: true,
   })
   isOwner!: boolean;
+  @Input() setReference?: (reference: string) => void;
+
+  loadingPrintToken = createBusyState();
+
+  get printableResource(): PrintableResource {
+    return {
+      resourceType: "SHOPPING_LIST",
+      resourceId: this.shoppingListId,
+    };
+  }
+
+  async ngOnInit() {
+    await this.loadingPrintToken.run(() =>
+      this.printTokenService.fetchPrintToken(this.printableResource, {
+        "*": () => {},
+      }),
+    );
+  }
 
   preferences = this.preferencesService.preferences;
   preferenceKeys = ShoppingListPreferenceKey;
+  removingAllItems = createBusyState();
+  deleting = createBusyState();
+
+  isBusy() {
+    return this.removingAllItems.busy() || this.deleting.busy();
+  }
 
   savePreferences() {
     this.preferencesService.save();
 
-    this.dismiss();
+    this.popoverCtrl.dismiss({
+      reprocessOnly: true,
+    });
   }
 
   dismiss() {
     this.popoverCtrl.dismiss();
   }
 
-  print() {
+  async print() {
+    let printToken = this.printTokenService.getValidPrintToken(
+      this.printableResource,
+    );
+    if (!printToken) {
+      printToken = await this.loadingPrintToken.run(() =>
+        this.printTokenService.fetchPrintToken(this.printableResource),
+      );
+      if (!printToken) return;
+    }
+
     window.open(
       this.utilService.generatePrintShoppingListURL(this.shoppingListId, {
         groupSimilar: this.preferences[ShoppingListPreferenceKey.GroupSimilar],
@@ -80,6 +174,8 @@ export class ShoppingListPopoverPage {
         sortBy: this.preferences[ShoppingListPreferenceKey.SortBy],
         preferredLanguage:
           this.preferences[GlobalPreferenceKey.Language] || undefined,
+        today: dayjs().format("YYYY-MM-DD"),
+        printToken,
       }),
     );
   }
@@ -105,15 +201,15 @@ export class ShoppingListPopoverPage {
         },
         {
           text: del,
+          role: "destructive",
           cssClass: "alertDanger",
-          handler: () => {
-            this._removeAllItems();
-          },
         },
       ],
     });
     await alert.present();
-    await alert.onDidDismiss();
+    const { role } = await alert.onDidDismiss();
+
+    if (role === "destructive") await this._removeAllItems();
 
     this.dismiss();
   }
@@ -123,18 +219,14 @@ export class ShoppingListPopoverPage {
       return;
     }
 
-    const loading = this.loadingService.start();
-
     const itemIds = this.shoppingListItems.map((el: any) => el.id);
 
-    await this.trpcService.handle(
-      this.trpcService.trpc.shoppingLists.deleteShoppingListItems.mutate({
+    await this.removingAllItems.run(() =>
+      this.serverActionsService.shoppingLists.deleteShoppingListItems({
         ids: itemIds,
         shoppingListId: this.shoppingListId,
       }),
     );
-
-    loading.dismiss();
   }
 
   async deleteList() {
@@ -167,25 +259,32 @@ export class ShoppingListPopoverPage {
         },
         {
           text: this.isOwner ? delOwner : delCollaborator,
+          role: "destructive",
           cssClass: "alertDanger",
-          handler: () => {
-            this._deleteList();
-          },
         },
       ],
     });
-    alert.present();
+    await alert.present();
+    const { role } = await alert.onDidDismiss();
+
+    if (role === "destructive") await this._deleteList();
   }
 
   async _deleteList() {
-    const loading = this.loadingService.start();
+    const response = await this.deleting.run(() => {
+      const reference = crypto.randomUUID();
+      this.setReference?.(reference);
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.shoppingLists.deleteShoppingList.mutate({
-        id: this.shoppingListId,
-      }),
-    );
-    loading.dismiss();
+      return this.isOwner
+        ? this.serverActionsService.shoppingLists.deleteShoppingList({
+            id: this.shoppingListId,
+            reference,
+          })
+        : this.serverActionsService.shoppingLists.detachShoppingList({
+            id: this.shoppingListId,
+            reference,
+          });
+    });
     if (!response) return;
 
     this.popoverCtrl.dismiss({
@@ -199,14 +298,20 @@ export class ShoppingListPopoverPage {
     const modal = await this.modalCtrl.create({
       component: UpdateShoppingListModalPage,
       componentProps: {
-        shoppingListId: this.shoppingListId,
+        shoppingList: this.shoppingList,
       },
     });
 
-    await modal.present();
-    await modal.onDidDismiss();
-
     this.dismiss();
+    await modal.present();
+  }
+
+  async showIgnoreModal() {
+    const modal = await this.modalCtrl.create({
+      component: ShoppingListIgnoreModalPage,
+    });
+    this.dismiss();
+    await modal.present();
   }
 
   async showCategoryOrderModal() {
@@ -217,9 +322,7 @@ export class ShoppingListPopoverPage {
         categoryOrder: this.shoppingList.categoryOrder || undefined,
       },
     });
-    await modal.present();
-    await modal.onDidDismiss();
-
     this.dismiss();
+    await modal.present();
   }
 }

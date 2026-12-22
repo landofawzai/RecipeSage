@@ -1,4 +1,12 @@
-import { Component, Input, inject } from "@angular/core";
+import {
+  Component,
+  EffectRef,
+  Injector,
+  Input,
+  effect,
+  inject,
+  ChangeDetectionStrategy,
+} from "@angular/core";
 import {
   NavController,
   ToastController,
@@ -7,57 +15,124 @@ import {
 } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
 
-import { LoadingService } from "~/services/loading.service";
-import { RecipeService, ParsedIngredient } from "~/services/recipe.service";
-import { UtilService } from "~/services/util.service";
-import { NewShoppingListModalPage } from "~/pages/shopping-list-components/new-shopping-list-modal/new-shopping-list-modal.page";
+import { UtilService } from "../../../services/util.service";
+import { NewShoppingListModalPage } from "../../shopping-list-components/new-shopping-list-modal/new-shopping-list-modal.page";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
 import { SelectIngredientsComponent } from "../../../components/select-ingredients/select-ingredients.component";
-import { TRPCService } from "../../../services/trpc.service";
-import type { RecipeSummary, ShoppingListSummary } from "@recipesage/prisma";
+import { AlertModalComponent } from "../../../components/alert-modal/alert-modal.component";
+import { TextInputComponent } from "../../../components/forms/text-input/text-input.component";
+import type { UnitSystem } from "../../../modals/scale-recipe/scale-recipe.component";
+import { ServerActionsService } from "../../../services/server-actions.service";
+import { createBusyState } from "../../../utils/createBusyState";
+import type {
+  MealPlanItemSummary,
+  RecipeSummary,
+  ShoppingListSummary,
+} from "@recipesage/prisma";
+import {
+  SHOPPING_LIST_ITEMS_TITLE_LENGTH_LIMIT,
+  ParsedIngredient,
+} from "@recipesage/util/shared";
+import {
+  IonHeader,
+  IonToolbar,
+  IonTitle,
+  IonButtons,
+  IonButton,
+  IonIcon,
+  IonContent,
+  IonItem,
+  IonCheckbox,
+  IonSelect,
+  IonSelectOption,
+  IonLabel,
+  IonFooter,
+  IonSpinner,
+  IonList,
+  IonItemGroup,
+} from "@ionic/angular";
+import { closeOutline, createOutline, listOutline } from "ionicons/icons";
+import { addIcons } from "ionicons";
 
 @Component({
   standalone: true,
   selector: "page-add-recipe-to-shopping-list-modal",
   templateUrl: "add-recipe-to-shopping-list-modal.page.html",
   styleUrls: ["add-recipe-to-shopping-list-modal.page.scss"],
-  imports: [...SHARED_UI_IMPORTS, SelectIngredientsComponent],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  imports: [
+    ...SHARED_UI_IMPORTS,
+    SelectIngredientsComponent,
+    AlertModalComponent,
+    TextInputComponent,
+    IonHeader,
+    IonToolbar,
+    IonTitle,
+    IonButtons,
+    IonButton,
+    IonIcon,
+    IonContent,
+    IonItem,
+    IonCheckbox,
+    IonSelect,
+    IonSelectOption,
+    IonLabel,
+    IonFooter,
+    IonSpinner,
+    IonList,
+    IonItemGroup,
+  ],
 })
 export class AddRecipeToShoppingListModalPage {
   navCtrl = inject(NavController);
   translate = inject(TranslateService);
-  recipeService = inject(RecipeService);
-  loadingService = inject(LoadingService);
   utilService = inject(UtilService);
   toastCtrl = inject(ToastController);
   alertCtrl = inject(AlertController);
   modalCtrl = inject(ModalController);
-  trpcService = inject(TRPCService);
+  serverActionsService = inject(ServerActionsService);
+  private injector = inject(Injector);
 
   @Input({
     required: true,
   })
   recipes!: Pick<RecipeSummary, "id" | "title" | "ingredients">[];
-  @Input() scale = 1;
-  selectedIngredientsByRecipe: { [key: string]: ParsedIngredient[] } = {};
-  selectedIngredients: ParsedIngredient[] = [];
+  @Input() manualItems: Pick<MealPlanItemSummary, "id" | "title">[] = [];
+  @Input() scale: string = "1";
+  @Input() unitSystem: UnitSystem = "original";
+  selectedIngredientsByRecipeIndex = new Map<number, ParsedIngredient[]>();
+  deselectedManualItemIds = new Set<string>();
+  editedTitleByManualItemId = new Map<string, string>();
+  isEditManualItemModalOpen = false;
+  editManualItemId = "";
+  editManualItemInput = "";
+  titleLengthLimit = SHOPPING_LIST_ITEMS_TITLE_LENGTH_LIMIT;
 
+  private shoppingListsQuery =
+    this.serverActionsService.shoppingLists.getShoppingListsAsSignal();
   shoppingLists?: ShoppingListSummary[];
 
   destinationShoppingList?: ShoppingListSummary;
 
-  saving = false;
+  saving = createBusyState();
+
+  constructor() {
+    addIcons({ closeOutline, createOutline, listOutline });
+    effect(() => {
+      const lists = this.shoppingListsQuery.value();
+      if (!lists) return;
+      this.shoppingLists = [...lists].sort((a, b) =>
+        a.title.localeCompare(b.title),
+      );
+      this.destinationShoppingList = this.shoppingLists.find(
+        (el) => el.id === this.destinationShoppingList?.id,
+      );
+      if (!this.destinationShoppingList) this.selectLastUsedShoppingList();
+    });
+  }
 
   ionViewWillEnter() {
-    const loading = this.loadingService.start();
-    this.loadLists().then(
-      () => {
-        loading.dismiss();
-      },
-      () => {
-        loading.dismiss();
-      },
-    );
+    this.shoppingListsQuery.refresh();
   }
 
   selectLastUsedShoppingList() {
@@ -80,61 +155,101 @@ export class AddRecipeToShoppingListModalPage {
     );
   }
 
-  async loadLists() {
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.shoppingLists.getShoppingLists.query(),
-    );
-    if (!response) return;
-
-    this.shoppingLists = response;
-
-    this.selectLastUsedShoppingList();
-  }
-
   selectedIngredientsChange(
-    recipeId: string,
+    recipeIndex: number,
     selectedIngredients: ParsedIngredient[],
   ) {
-    this.selectedIngredientsByRecipe[recipeId] = selectedIngredients;
+    this.selectedIngredientsByRecipeIndex.set(recipeIndex, selectedIngredients);
+  }
 
-    this.selectedIngredients = Object.values(
-      this.selectedIngredientsByRecipe,
-    ).flat();
+  toggleManualItem(manualItemId: string, selected: boolean) {
+    if (selected) {
+      this.deselectedManualItemIds.delete(manualItemId);
+    } else {
+      this.deselectedManualItemIds.add(manualItemId);
+    }
+  }
+
+  toggleAllManualItems(selected: boolean) {
+    this.deselectedManualItemIds = new Set(
+      selected ? [] : this.manualItems.map((manualItem) => manualItem.id),
+    );
+  }
+
+  getManualItemTitle(manualItem: Pick<MealPlanItemSummary, "id" | "title">) {
+    return (
+      this.editedTitleByManualItemId.get(manualItem.id) ?? manualItem.title
+    );
+  }
+
+  showEditManualItemInput(
+    manualItem: Pick<MealPlanItemSummary, "id" | "title">,
+  ) {
+    this.editManualItemId = manualItem.id;
+    this.editManualItemInput = this.getManualItemTitle(manualItem);
+    this.isEditManualItemModalOpen = true;
+  }
+
+  submitEditManualItem() {
+    const editedTitle = this.editManualItemInput.trim();
+    if (!editedTitle) return;
+
+    this.isEditManualItemModalOpen = false;
+    this.editedTitleByManualItemId.set(this.editManualItemId, editedTitle);
+  }
+
+  getSelectedItems() {
+    const ingredientItems = this.recipes.flatMap((recipe, recipeIndex) =>
+      (this.selectedIngredientsByRecipeIndex.get(recipeIndex) ?? []).map(
+        (ingredient) => ({
+          title: ingredient.plaintextContent,
+          recipeId: recipe.id,
+        }),
+      ),
+    );
+    const manualItems = this.manualItems
+      .filter((manualItem) => !this.deselectedManualItemIds.has(manualItem.id))
+      .map((manualItem) => ({
+        title: this.getManualItemTitle(manualItem),
+        recipeId: null,
+      }));
+
+    return [...ingredientItems, ...manualItems]
+      .map((item) => ({
+        ...item,
+        title: item.title
+          .trim()
+          .slice(0, SHOPPING_LIST_ITEMS_TITLE_LENGTH_LIMIT),
+      }))
+      .filter((item) => item.title.length > 0);
   }
 
   isFormValid() {
     if (!this.destinationShoppingList) return false;
 
-    return this.selectedIngredients && this.selectedIngredients.length > 0;
+    return this.getSelectedItems().length > 0;
   }
 
   async save() {
-    if (this.saving) return;
     if (!this.destinationShoppingList) return;
-
-    this.saving = true;
-    const loading = this.loadingService.start();
 
     this.saveLastUsedShoppingList();
 
-    const items = Object.entries(this.selectedIngredientsByRecipe)
-      .map(([recipeId, ingredients]) =>
-        (ingredients as ParsedIngredient[]).map((ingredient) => ({
-          title: ingredient.content,
-          recipeId,
-        })),
-      )
-      .flat();
+    const shoppingListId = this.destinationShoppingList.id;
 
-    const response = await this.trpcService.handle(
-      this.trpcService.trpc.shoppingLists.createShoppingListItems.mutate({
-        shoppingListId: this.destinationShoppingList.id,
+    const items = this.getSelectedItems();
+
+    if (items.length === 0) {
+      this.modalCtrl.dismiss();
+      return;
+    }
+
+    const response = await this.saving.run(() =>
+      this.serverActionsService.shoppingLists.createShoppingListItems({
+        shoppingListId,
         items,
       }),
     );
-
-    this.saving = false;
-    loading.dismiss();
     if (!response) return;
 
     this.modalCtrl.dismiss();
@@ -153,21 +268,32 @@ export class AddRecipeToShoppingListModalPage {
     });
     modal.present();
     modal.onDidDismiss().then(({ data }) => {
-      if (!data || !data.success) return;
+      if (!data || !data.success || typeof data.id !== "string") return;
+      const newId = data.id;
 
-      // Check for new lists
-      this.loadLists().then(async () => {
-        if (this.shoppingLists?.length === 1) {
-          this.destinationShoppingList = this.shoppingLists[0];
-        } else {
-          (
-            await this.toastCtrl.create({
-              message,
-              duration: 6000,
-            })
-          ).present();
-        }
-      });
+      this.shoppingListsQuery.refresh();
+
+      let ref: EffectRef;
+      ref = effect(
+        () => {
+          const lists = this.shoppingListsQuery.value();
+          if (!lists) return;
+          const newList = lists.find((l) => l.id === newId);
+          if (!newList) return;
+          ref.destroy();
+          if (lists.length === 1) {
+            this.destinationShoppingList = newList;
+          } else {
+            this.toastCtrl
+              .create({
+                message,
+                duration: 6000,
+              })
+              .then((toast) => toast.present());
+          }
+        },
+        { injector: this.injector },
+      );
     });
   }
 

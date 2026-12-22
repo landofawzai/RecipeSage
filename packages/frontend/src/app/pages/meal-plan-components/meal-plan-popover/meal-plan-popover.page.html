@@ -32,80 +32,117 @@
       </ion-select-option>
     </ion-select>
   </ion-item>
+  <ion-item lines="full">
+    <ion-select
+      label="{{ 'pages.mealPlanPopover.options.viewType.title' | translate }}"
+      [(ngModel)]="preferences[preferenceKeys.ViewType]"
+      (ngModelChange)="savePreferences()"
+      okText="{{ 'generic.ok' | translate }}"
+      cancelText="{{ 'generic.cancel' | translate }}"
+    >
+      <ion-select-option value="calendar">
+        {{ "pages.mealPlanPopover.options.viewType.calendar" | translate }}
+      </ion-select-option>
+      <ion-select-option value="list">
+        {{ "pages.mealPlanPopover.options.viewType.list" | translate }}
+      </ion-select-option>
+    </ion-select>
+  </ion-item>
   <ion-list-header>
     {{ "pages.mealPlanPopover.actions.title" | translate }}
   </ion-list-header>
-  <ion-button
-    (click)="pinRecipes()"
-    expand="block"
-    size="small"
-    class="ion-margin"
-  >
-    <ion-icon name="pin" slot="start"></ion-icon>
-    {{ "pages.mealPlanPopover.actions.pinRecipesOpen" | translate }}
-  </ion-button>
-  <ion-button
-    (click)="bulkAddToShoppingList()"
-    expand="block"
-    size="small"
-    class="ion-margin"
-  >
-    <ion-icon name="cart" slot="start"></ion-icon>
-    {{ "pages.mealPlanPopover.actions.addToShoppingList" | translate }}
-  </ion-button>
-  <ion-button
+  <ion-item (click)="pinRecipes()" button [detail]="false">
+    <ion-icon name="pin-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.mealPlanPopover.actions.pinRecipesOpen" | translate }}
+    </ion-label>
+  </ion-item>
+  <ion-item (click)="bulkAddToShoppingList()" button [detail]="false">
+    <ion-icon name="cart-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.mealPlanPopover.actions.addToShoppingList" | translate }}
+    </ion-label>
+  </ion-item>
+  <ion-item (click)="calculateNutrition()" button [detail]="false">
+    <ion-icon name="nutrition-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.mealPlanPopover.actions.calculateNutrition" | translate }}
+    </ion-label>
+  </ion-item>
+  <ion-item
     (click)="copySelected()"
-    expand="block"
-    size="small"
-    class="ion-margin"
+    [disabled]="preferences[preferenceKeys.ViewType] === viewTypeOptions.List"
+    button
+    [detail]="false"
   >
-    <ion-icon name="copy" slot="start"></ion-icon>
-    {{ "pages.mealPlanPopover.actions.copyDays" | translate }}
-  </ion-button>
-  <ion-button
+    <ion-icon name="copy-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.mealPlanPopover.actions.copyDays" | translate }}
+    </ion-label>
+  </ion-item>
+  <ion-item
     (click)="moveSelected()"
-    expand="block"
-    size="small"
-    class="ion-margin"
+    [disabled]="preferences[preferenceKeys.ViewType] === viewTypeOptions.List"
+    button
+    [detail]="false"
   >
-    <ion-icon name="cut" slot="start"></ion-icon>
-    {{ "pages.mealPlanPopover.actions.moveDays" | translate }}
-  </ion-button>
-  <ion-button
-    (click)="deleteSelected()"
-    color="danger"
-    expand="block"
-    size="small"
-    class="ion-margin"
-  >
-    <ion-icon name="trash" slot="start"></ion-icon>
-    {{ "pages.mealPlanPopover.actions.deleteDays" | translate }}
-  </ion-button>
-  <ion-button
+    <ion-icon name="cut-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.mealPlanPopover.actions.moveDays" | translate }}
+    </ion-label>
+  </ion-item>
+  <ion-item (click)="deleteSelected()" button [detail]="false">
+    <ion-icon color="danger" name="trash-outline" slot="start"></ion-icon>
+    <ion-label color="danger">
+      {{ "pages.mealPlanPopover.actions.deleteDays" | translate }}
+    </ion-label>
+  </ion-item>
+  <ion-item
     (click)="updateMealPlan()"
     [disabled]="!isOwner"
-    expand="block"
-    size="small"
-    class="ion-margin"
+    button
+    [detail]="false"
   >
-    <ion-icon name="pencil" slot="start"></ion-icon>
-    {{ "pages.mealPlanPopover.actions.update" | translate }}
-  </ion-button>
-  <ion-button (click)="ical()" expand="block" size="small" class="ion-margin">
-    <ion-icon name="share" slot="start"></ion-icon>
-    {{ "pages.mealPlanPopover.actions.ical" | translate }}
-  </ion-button>
+    <ion-icon name="pencil-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.mealPlanPopover.actions.update" | translate }}
+    </ion-label>
+  </ion-item>
+  <ion-item (click)="ical()" button [detail]="false">
+    <ion-icon name="share-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.mealPlanPopover.actions.ical" | translate }}
+    </ion-label>
+  </ion-item>
+  <ion-item
+    (click)="print()"
+    button
+    [detail]="false"
+    [disabled]="loadingPrintToken.busy()"
+  >
+    <ion-icon name="print-outline" slot="start"></ion-icon>
+    <ion-label>
+      {{ "pages.mealPlanPopover.actions.print" | translate }}
+    </ion-label>
+    @if (loadingPrintToken.busy()) {
+      <ion-spinner slot="end" name="crescent"></ion-spinner>
+    }
+  </ion-item>
   <ion-list-header>
     {{ "pages.mealPlanPopover.dangerZone.title" | translate }}
   </ion-list-header>
-  <ion-button
+  <ion-item
     (click)="deleteMealPlan()"
-    color="danger"
-    expand="block"
-    size="small"
-    class="ion-margin"
+    button
+    [detail]="false"
+    [disabled]="deleting.busy()"
   >
-    <ion-icon name="trash" slot="start"></ion-icon>
-    {{ "pages.mealPlanPopover.dangerZone.delete" | translate }}
-  </ion-button>
+    <ion-icon color="danger" name="trash-outline" slot="start"></ion-icon>
+    <ion-label color="danger">
+      {{ "pages.mealPlanPopover.dangerZone.delete" | translate }}
+    </ion-label>
+    @if (deleting.busy()) {
+      <ion-spinner slot="end" name="crescent" color="danger"></ion-spinner>
+    }
+  </ion-item>
 </ion-list>
