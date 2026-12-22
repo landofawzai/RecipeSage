@@ -1,0 +1,97 @@
+name: "Home images"
+
+# Builds this fork's home-install images (they include "Autofill from formatted
+# text") into the owner's GitHub package registry, then starts them once to
+# check that they work. Runs only when asked: push a home-* tag, or "Run workflow".
+#
+# To use them, put these two names in the compose file from
+# github.com/julianpoy/recipesage-selfhost, in place of the author's images:
+#   ghcr.io/<owner>/recipesage-selfhost:static-<tag>
+#   ghcr.io/<owner>/recipesage-selfhost:api-<tag>
+#
+# shortcut: amd64 only, add an arm64 build if this must run on a Raspberry Pi or other ARM machine.
+
+on:
+  push:
+    tags: ["home-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/recipesage-selfhost
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: docker build -f production.Dockerfile --build-arg VERSION="$TAG" -t "$IMAGE:api-$TAG" .
+      - run: docker push "$IMAGE:api-$TAG"
+
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm install -g corepack@0.37.0 && corepack enable && corepack install
+      - run: pnpm install --frozen-lockfile
+        env:
+          HUSKY: 0
+      - run: pnpm exec nx build:selfhost frontend --skip-nx-cache
+        env:
+          APP_VERSION: ${{ env.TAG }}
+          ENVIRONMENT: production
+          NODE_OPTIONS: --max-old-space-size=4096
+      - run: |
+          mv packages/frontend/www ./www
+          sed -i "s/window.version = \"development\";/window.version = \"$TAG\";/" www/index.html
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: docker build -f packages/frontend/selfhost.Dockerfile -t "$IMAGE:static-$TAG" .
+      - run: docker push "$IMAGE:static-$TAG"
+
+  check:
+    needs: [api, static]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Start the images as a home install does
+        run: |
+          docker network create rs
+          docker run -d --name postgres --network rs -e POSTGRES_DB=rs -e POSTGRES_USER=rs -e POSTGRES_PASSWORD=rs postgres:16
+          docker run -d --name valkey --network rs valkey/valkey
+          # Over TCP: the database's first-run setup server answers only on its socket.
+          timeout 60 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U rs -d rs; do sleep 1; done'
+          grep -E '^AI_' example.env > ai.env
+          # Throwaway sign-in keys, made the same way a real install should make its own.
+          JWKS=$(node -e 'const k=require("crypto").generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"jwk"});console.log(JSON.stringify({keys:[{...k,kid:"check",alg:"RS256",use:"sig"}]}))')
+          docker run -d --name api --network rs -p 3000:3000 --env-file ai.env \
+            -e NODE_ENV=selfhost -e ENVIRONMENT=selfhost \
+            -e DATABASE_URL=postgresql://rs:rs@postgres:5432/rs \
+            -e STORAGE_TYPE=filesystem -e FILESYSTEM_STORAGE_PATH=/rs-media \
+            -e JOB_QUEUE_REDIS_HOST=valkey -e GRIP_URL=http://localhost:5561/ -e GRIP_KEY=check \
+            -e API_PUBLIC_BASE_URL=http://localhost:3000 -e APP_UI_BASE_URL=http://localhost:8080 \
+            -e OAUTH_JWKS="$JWKS" -e OAUTH_COOKIE_KEYS="$(openssl rand -base64 32)" \
+            "$IMAGE:api-$TAG" ./scripts/selfhost-startup.sh
+          docker run -d --name static -p 8080:80 "$IMAGE:static-$TAG"
+      - name: The API upgrades its database and answers
+        run: |
+          timeout 240 sh -c 'until curl -fsS http://localhost:3000/health; do sleep 3; done'
+          docker logs api 2>&1 | grep -q "All migrations have been successfully applied"
+      - name: The website is this build and has the autofill
+        run: |
+          curl -fsS http://localhost:8080/index.html | grep -q "window.version = \"$TAG\""
+          docker exec static grep -rlq "pages.editRecipe.clipMarkdown" /usr/share/nginx/html --include="*.js"
+      - name: Show the API log if anything failed
+        if: failure()
+        run: docker logs api 2>&1 | tail -80
