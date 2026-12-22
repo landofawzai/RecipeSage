@@ -201,25 +201,28 @@ export function parseMarkdownRecipe(markdown: string): ParsedMarkdownRecipe {
     return getField(normalizeName(heading ? heading[2] : line));
   };
 
-  /** "Prep: 10 min | Servings: 4" as field/value pairs, if every part is one */
+  /** "Prep: 10 min | Servings: 4 | Oven: 400°F" as field/value pairs; parts that are not a field ("Oven") are the rest */
   const getLabeledValues = (line: string) => {
-    const pairs = stripListMarker(line)
+    const parts = stripListMarker(line)
       .split(/\s*[|•·]\s*/)
-      .filter(Boolean)
-      .map((part) => {
-        const match = part.match(LABELED_VALUE_RE);
-        let name = match ? normalizeName(match[1]) : "";
-        if (match && SHORT_TIME_NAMES.has(name) && DURATION_RE.test(match[2])) {
-          name += " time";
-        }
-        const field = getField(name);
-        if (!match || !field) return null;
-        if (isExtraTime(name)) return { field, value: part };
-        return LIST_FIELDS.has(field) || field === "description"
-          ? null
-          : { field, value: match[2].replace(/[*_]+$/, "") };
-      });
-    return pairs.every((pair) => pair !== null) ? pairs : [];
+      .filter(Boolean);
+    const found = parts.map((part) => {
+      const match = part.match(LABELED_VALUE_RE);
+      let name = match ? normalizeName(match[1]) : "";
+      if (match && SHORT_TIME_NAMES.has(name) && DURATION_RE.test(match[2])) {
+        name += " time";
+      }
+      const field = getField(name);
+      if (!match || !field) return null;
+      if (isExtraTime(name)) return { field, value: part };
+      return LIST_FIELDS.has(field) || field === "description"
+        ? null
+        : { field, value: match[2].replace(/[*_]+$/, "") };
+    });
+    return {
+      pairs: found.filter((pair) => pair !== null),
+      rest: parts.filter((_, i) => found[i] === null).join(" | "),
+    };
   };
 
   const firstSection = lines.findIndex((line) => getSectionField(line));
@@ -230,7 +233,8 @@ export function parseMarkdownRecipe(markdown: string): ParsedMarkdownRecipe {
   });
   if (titleIndex === -1) {
     titleIndex = intro.findIndex(
-      (line) => !ONLY_LINK_RE.test(line) && !getLabeledValues(line).length,
+      (line) =>
+        !ONLY_LINK_RE.test(line) && !getLabeledValues(line).pairs.length,
     );
   }
 
@@ -311,7 +315,7 @@ export function parseMarkdownRecipe(markdown: string): ParsedMarkdownRecipe {
 
     const inSteps =
       currentField === "ingredients" || currentField === "instructions";
-    const labeled = getLabeledValues(line);
+    const { pairs: labeled, rest } = getLabeledValues(line);
     if (
       labeled.length &&
       labeled.every(
@@ -323,6 +327,9 @@ export function parseMarkdownRecipe(markdown: string): ParsedMarkdownRecipe {
       for (const { field, value } of labeled) {
         if (field === "source") addSource(value);
         else appendLine(result, field, stripMarkdownFormatting(value).trim());
+      }
+      if (rest) {
+        appendLine(result, currentField, stripMarkdownFormatting(rest).trim());
       }
       return;
     }

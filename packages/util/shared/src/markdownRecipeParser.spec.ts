@@ -428,6 +428,17 @@ describe("parseMarkdownRecipe", () => {
       expect(result.description).toBe("");
     });
 
+    it("takes the fields from a line and leaves the other parts as text", () => {
+      const result = parseMarkdownRecipe(
+        "# R\nTasty.\n**Serves:** 4 | **Prep:** 40 minutes | **Oven:** 400°F, then 340°F | **Wood:** cherry\n## Ingredients\n- flour",
+      );
+      expect(result.yield).toBe("4");
+      expect(result.activeTime).toBe("40 minutes");
+      expect(result.description).toBe(
+        "Tasty.\nOven: 400°F, then 340°F | Wood: cherry",
+      );
+    });
+
     it("leaves short labels that are not times in the text", () => {
       const result = parseMarkdownRecipe(
         "# R\nCook: Anna\nTotal: 12 bars\n## Ingredients\n- flour\n## Instructions\n1. Cook: 10 min per side",

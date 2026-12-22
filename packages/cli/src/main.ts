@@ -1,9 +1,11 @@
 import "./sentry-init.js";
 import { program } from "commander";
+import { text } from "node:stream/consumers";
 
 import { activateBonusFeatures } from "./activateBonusFeatures";
 import { categorizeShoppingListItems } from "./categorizeShoppingListItems";
 import { decryptDebugStore } from "./decryptDebugStore";
+import { importMarkdownRecipe } from "./importMarkdownRecipe";
 import { indexRecipes } from "./indexRecipes";
 import { recomputeDiscoverRankScores } from "./recomputeDiscoverRankScores";
 import { remoderateStuckDiscoverRecipes } from "./remoderateStuckDiscoverRecipes";
@@ -106,6 +108,21 @@ program
   .action(
     runAction(async () => {
       await seed();
+    }),
+  );
+
+program
+  .command("importMarkdownRecipe")
+  .description(
+    "Add one recipe to an account from formatted text (Markdown) given on standard input.",
+  )
+  .requiredOption("--email <email>", "Email address of the account")
+  .action(
+    runAction<{ email: string }>(async (options) => {
+      await importMarkdownRecipe({
+        email: options.email,
+        markdown: await text(process.stdin),
+      });
     }),
   );
 
