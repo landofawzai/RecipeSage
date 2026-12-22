@@ -418,6 +418,25 @@ describe("parseMarkdownRecipe", () => {
       expect(result.notes).toBe("Cook Time: 20 min");
     });
 
+    it("reads the short labels Prep, Cook and Total when they hold a time", () => {
+      const result = parseMarkdownRecipe(
+        "# R\nPrep: 10 min | Cook: 35 min | Total: 1 hr 45 min\n## Ingredients\n- flour",
+      );
+      expect(result.activeTime).toBe("10 min");
+      expect(result.totalTime).toBe("1 hr 45 min");
+      expect(result.notes).toBe("Cook: 35 min");
+      expect(result.description).toBe("");
+    });
+
+    it("leaves short labels that are not times in the text", () => {
+      const result = parseMarkdownRecipe(
+        "# R\nCook: Anna\nTotal: 12 bars\n## Ingredients\n- flour\n## Instructions\n1. Cook: 10 min per side",
+      );
+      expect(result.description).toBe("Cook: Anna\nTotal: 12 bars");
+      expect(result.totalTime).toBe("");
+      expect(result.instructions).toBe("Cook: 10 min per side");
+    });
+
     it("does not join cook time and total time sections", () => {
       const result = parseMarkdownRecipe(
         "# R\n## Cook Time\n20 min\n## Total Time\n30 min\n## Ingredients\n- flour",

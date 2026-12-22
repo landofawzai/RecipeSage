@@ -87,7 +87,10 @@ const BOLD_LINE_RE = /^(\*\*|__)([^*_]*[^*_.!?])\1:?$/;
 const LABELED_VALUE_RE = /^[*_]*([\p{L}' -]+?)[*_]*\s*:\s*[*_]*\s*(.+)$/u;
 const LINK_RE = /https?:\/\/[^\s<>()[\]]+/g;
 const ONLY_LINK_RE = /^<?(https?:\/\/[^\s<>()[\]]+)>?$/;
-const TOTAL_TIME_RE = /\btotal time[*_]*\s*(?::|$)/im;
+const TOTAL_TIME_RE = /\btotal(?: time)?[*_]*\s*(?::|$)/im;
+/** "Prep: 10 min" means prep time, but "Cook: Anna" and "Total: 12 bars" do not */
+const SHORT_TIME_NAMES = new Set(["prep", "cook", "total", "active"]);
+const DURATION_RE = /\d\s*(?:h|hrs?|hours?|m|mins?|minutes?)\b/i;
 /** "## Ingredients (serves 4)" */
 const TRAILING_PARENS_RE = /\([^()]*\)[^\p{L}\p{N}]*$/u;
 
@@ -205,7 +208,10 @@ export function parseMarkdownRecipe(markdown: string): ParsedMarkdownRecipe {
       .filter(Boolean)
       .map((part) => {
         const match = part.match(LABELED_VALUE_RE);
-        const name = match ? normalizeName(match[1]) : "";
+        let name = match ? normalizeName(match[1]) : "";
+        if (match && SHORT_TIME_NAMES.has(name) && DURATION_RE.test(match[2])) {
+          name += " time";
+        }
         const field = getField(name);
         if (!match || !field) return null;
         if (isExtraTime(name)) return { field, value: part };
