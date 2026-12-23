@@ -31,6 +31,9 @@
     @if (!userId && !selectionMode && folder === "inbox") {
       <ion-title> {{ "pages.home.title.inbox" | translate }} </ion-title>
     }
+    @if (!userId && !selectionMode && folder === "nogood") {
+      <ion-title> {{ "pages.home.title.nogood" | translate }} </ion-title>
+    }
     @if (userId && otherUserProfile && this.selectedLabels.length) {
       <ion-title>
         {{
@@ -97,7 +100,7 @@
         </ion-button>
       }
 
-      @if (isNativeIOS && !selectionMode && !userId && folder !== "inbox") {
+      @if (isNativeIOS && !selectionMode && !userId && folder === "main") {
         <ion-button (click)="newRecipe()">
           <ion-icon slot="icon-only" name="add-outline"></ion-icon>
         </ion-button>
@@ -309,6 +312,18 @@
             </ion-label>
           </null-state>
         }
+        @if (!searchText.length && folder === "nogood") {
+          <null-state>
+            <ion-icon
+              name="thumbs-down-outline"
+              class="big-icon"
+              virtualSlot="header"
+            ></ion-icon>
+            <ion-label virtualSlot="body">
+              <p>{{ "pages.home.errors.nogoodEmpty" | translate }}</p>
+            </ion-label>
+          </null-state>
+        }
         @if (!searchText.length && folder === "inbox") {
           <null-state>
             <ion-icon
@@ -417,7 +432,7 @@
     </div>
   }
 
-  @if (!isNativeIOS && !userId && folder !== "inbox") {
+  @if (!isNativeIOS && !userId && folder === "main") {
     <ion-fab vertical="bottom" horizontal="end" slot="fixed">
       <ion-fab-button (click)="newRecipe()" color="primary">
         <ion-icon name="add-outline"></ion-icon>

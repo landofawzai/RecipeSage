@@ -14,7 +14,7 @@ export const getRecipeCount = authenticatedProcedure
   })
   .input(
     z.object({
-      folder: z.enum(["main", "inbox"]).optional(),
+      folder: z.enum(["main", "inbox", "nogood"]).optional(),
     }),
   )
   .output(

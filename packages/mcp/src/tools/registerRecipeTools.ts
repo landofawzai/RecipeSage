@@ -18,9 +18,9 @@ const MAX_RECIPE_IDS = 100;
 const RECIPE_TITLE_MAX_LENGTH = 254;
 
 const folderSchema = z
-  .enum(["main", "inbox"])
+  .enum(["main", "inbox", "nogood"])
   .describe(
-    'The folder to use. "main" is the user\'s recipe collection. "inbox" holds recipes that other users have sent to this user.',
+    'The folder to use. "main" is the user\'s recipe collection. "inbox" holds recipes that other users have sent to this user. "nogood" holds recipes the user tried and did not like; they are hidden from "main".',
   );
 
 const labelTitlesSchema = z
@@ -429,7 +429,7 @@ export const registerRecipeTools = (context: McpToolContext) => {
                 ? existing.lastMadeAt
                 : args.lastMadeAt,
             folder:
-              args.folder ?? (existing.folder === "inbox" ? "inbox" : "main"),
+              args.folder ?? folderSchema.catch("main").parse(existing.folder),
             labelIds,
             imageIds: [...keptImageIds, ...addedImageIds],
             linkedRecipeIds: args.linkedRecipeIds,

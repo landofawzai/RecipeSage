@@ -475,6 +475,8 @@ export class RecipePage implements OnDestroy {
         return;
       case "moveToMain":
         return this.moveToFolder("main");
+      case "moveToNoGood":
+        return this.moveToFolder("nogood");
       case "delete":
         return this.deleteRecipe();
       case "setLastMadeToday":
@@ -808,7 +810,7 @@ export class RecipePage implements OnDestroy {
     shareModal.present();
   }
 
-  async moveToFolder(folderName: "main" | "inbox") {
+  async moveToFolder(folderName: "main" | "inbox" | "nogood") {
     if (!this.recipe) return;
 
     const recipeId = this.recipe.id;

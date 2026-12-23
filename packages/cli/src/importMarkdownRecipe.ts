@@ -6,6 +6,7 @@ import { parseMarkdownRecipe } from "@recipesage/util/shared";
 export const importMarkdownRecipe = async (args: {
   email: string;
   markdown: string;
+  label?: string;
 }) => {
   const user = await prisma.user.findUnique({
     where: { email: args.email },
@@ -19,7 +20,7 @@ export const importMarkdownRecipe = async (args: {
 
   await importStandardizedRecipes(
     user.id,
-    [{ recipe, labels: [], images: [] }],
+    [{ recipe, labels: args.label ? [args.label] : [], images: [] }],
     "en-us",
     undefined,
   );

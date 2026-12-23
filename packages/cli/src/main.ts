@@ -117,10 +117,12 @@ program
     "Add one recipe to an account from formatted text (Markdown) given on standard input.",
   )
   .requiredOption("--email <email>", "Email address of the account")
+  .option("--label <label>", "Label to put on the recipe")
   .action(
-    runAction<{ email: string }>(async (options) => {
+    runAction<{ email: string; label?: string }>(async (options) => {
       await importMarkdownRecipe({
         email: options.email,
+        label: options.label,
         markdown: await text(process.stdin),
       });
     }),

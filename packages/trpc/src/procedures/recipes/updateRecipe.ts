@@ -36,7 +36,9 @@ export const updateRecipe = authenticatedProcedure
       ingredients: z.string().optional(),
       instructions: z.string().optional(),
       rating: z.number().min(1).max(5).nullable().optional(),
-      folder: z.union([z.literal("main"), z.literal("inbox")]).optional(),
+      folder: z
+        .union([z.literal("main"), z.literal("inbox"), z.literal("nogood")])
+        .optional(),
       labelIds: z.array(z.uuid()).optional(),
       imageIds: z.array(z.uuid()).optional(),
       lastMadeAt: z

@@ -52,7 +52,7 @@ import {
 import { addIcons } from "ionicons";
 
 export type RecipeDetailsPopoverStayOpenAction =
-  "delete" | "clone" | "moveToMain" | "setLastMadeToday";
+  "delete" | "clone" | "moveToMain" | "moveToNoGood" | "setLastMadeToday";
 
 export type RecipeDetailsPopoverActionTypes =
   | "authAndClone"

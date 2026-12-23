@@ -35,6 +35,7 @@ export class NavListService {
     const home = await this.translate.get("pages.app.nav.home").toPromise();
     const labels = await this.translate.get("pages.app.nav.labels").toPromise();
     const people = await this.translate.get("pages.app.nav.people").toPromise();
+    const nogood = await this.translate.get("pages.app.nav.nogood").toPromise();
     const discover = await this.translate
       .get("pages.app.nav.discover")
       .toPromise();
@@ -166,6 +167,15 @@ export class NavListService {
           title: people,
           icon: "people-outline",
           url: RouteMap.PeoplePage.getPath(),
+        },
+      ],
+      [
+        true,
+        {
+          id: "nogood",
+          title: nogood,
+          icon: "thumbs-down-outline",
+          url: RouteMap.HomePage.getPath("nogood"),
         },
       ],
       [

@@ -157,7 +157,7 @@ export class HomePage implements OnDestroy {
   searchText = "";
   readonly searchTermMaxLength = SEARCH_TERM_LENGTH_LIMIT;
 
-  folder: "main" | "inbox" = "main";
+  folder: "main" | "inbox" | "nogood" = "main";
 
   preferences = this.preferencesService.preferences;
   preferenceKeys = MyRecipesPreferenceKey;
@@ -296,7 +296,7 @@ export class HomePage implements OnDestroy {
     this.clearSelectedRecipes();
 
     const snapshotFolder =
-      (this.route.snapshot.paramMap.get("folder") as "main" | "inbox") ||
+      (this.route.snapshot.paramMap.get("folder") as typeof this.folder) ||
       "main";
     const snapshotUserId =
       this.route.snapshot.queryParamMap.get("userId") || undefined;
@@ -358,7 +358,7 @@ export class HomePage implements OnDestroy {
 
   private applyRouteParams() {
     this.folder =
-      (this.route.snapshot.paramMap.get("folder") as "main" | "inbox") ||
+      (this.route.snapshot.paramMap.get("folder") as typeof this.folder) ||
       "main";
     this.selectedLabels = (
       this.route.snapshot.queryParamMap.get("labels") || ""
@@ -619,6 +619,7 @@ export class HomePage implements OnDestroy {
   isIncludeFriendsEnabled() {
     const includeAllFriends =
       !this.userId &&
+      this.folder !== "nogood" &&
       (this.preferences[MyRecipesPreferenceKey.IncludeFriends] === "yes" ||
         this.preferences[MyRecipesPreferenceKey.IncludeFriends] === "browse");
 

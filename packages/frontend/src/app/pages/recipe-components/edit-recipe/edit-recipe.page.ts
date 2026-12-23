@@ -997,7 +997,7 @@ export class EditRecipePage {
       ingredients: this.recipe.ingredients || "",
       instructions: this.recipe.instructions || "",
       rating: this.recipe.rating || null,
-      folder: "main",
+      folder: this.recipe.folder === "nogood" ? "nogood" : "main",
       imageIds: this.images.map((image) => image.id),
       labelIds: this.selectedLabels.map((label) => label.id),
       lastMadeAt: this.recipe.lastMadeAt || null,

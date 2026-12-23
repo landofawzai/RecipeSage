@@ -29,7 +29,7 @@ export const searchRecipes = publicProcedure
     z.object({
       searchTerm: z.string().min(1).max(SEARCH_TERM_LENGTH_LIMIT),
       userIds: z.array(z.uuid()).optional(),
-      folder: z.enum(["main", "inbox"]),
+      folder: z.enum(["main", "inbox", "nogood"]),
       labels: z.array(z.string()).optional(),
       labelIntersection: z.boolean().optional(),
       includeAllFriends: z.boolean().optional(),

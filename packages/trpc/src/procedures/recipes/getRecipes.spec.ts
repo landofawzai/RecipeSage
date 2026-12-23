@@ -26,6 +26,32 @@ describe("getRecipes", () => {
       expect(response.recipes.map((r) => r.id)).toEqual([recipe.id]);
     });
 
+    test("a recipe marked no good leaves the main list and shows in its own", async ({
+      trpc,
+      user,
+    }) => {
+      const recipe = await prisma.recipe.create({
+        data: {
+          ...recipeFactory(user.id),
+        },
+      });
+      await trpc.recipes.updateRecipe({ id: recipe.id, folder: "nogood" });
+
+      const list = (folder: "main" | "nogood") =>
+        trpc.recipes.getRecipes({
+          limit: 3,
+          folder,
+          orderBy: "title",
+          orderDirection: "asc",
+          offset: 0,
+        });
+
+      expect((await list("main")).recipes).toEqual([]);
+      expect((await list("nogood")).recipes.map((r) => r.id)).toEqual([
+        recipe.id,
+      ]);
+    });
+
     test("filters by rating", async ({ trpc, user }) => {
       await prisma.recipe.create({
         data: {

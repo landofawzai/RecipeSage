@@ -34,7 +34,7 @@ export const getRecipes = publicProcedure
   .input(
     z.object({
       userIds: z.array(z.uuid()).optional(),
-      folder: z.enum(["main", "inbox"]),
+      folder: z.enum(["main", "inbox", "nogood"]),
       orderBy: z.enum(["title", "createdAt", "updatedAt", "lastMadeAt"]),
       orderDirection: z.enum(["asc", "desc"]),
       offset: z.number().min(0),
