@@ -276,6 +276,17 @@
           }
         </ion-item>
         <ion-item
+          (click)="closeWithAction('experiment')"
+          button
+          [detail]="false"
+          [disabled]="runningAction.isAnyBusy()"
+        >
+          <ion-icon name="flask-outline" slot="start"></ion-icon>
+          <ion-label>
+            {{ "pages.recipeDetailsPopover.experiment" | translate }}
+          </ion-label>
+        </ion-item>
+        <ion-item
           (click)="closeWithAction('versions')"
           button
           [detail]="false"

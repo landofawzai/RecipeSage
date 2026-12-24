@@ -14,6 +14,7 @@ import {
   PopoverController,
 } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
+import { Clipboard } from "@capacitor/clipboard";
 import dayjs from "dayjs";
 
 import { linkifyHtml } from "../../../utils/linkify";
@@ -452,6 +453,8 @@ export class RecipePage implements OnDestroy {
         return this.printRecipe();
       case "versions":
         return this.showVersions();
+      case "experiment":
+        return this.copyExperimentPrompt();
       case "unpin":
         return this.unpinRecipe();
       case "pin":
@@ -796,6 +799,44 @@ export class RecipePage implements OnDestroy {
       },
     });
     versionsModal.present();
+  }
+
+  /** Copies a line to paste into Claude, which runs the experiment through the MCP connector */
+  async copyExperimentPrompt() {
+    if (!this.recipe) return;
+
+    const isTrial = this.recipe.recipeLabels.some(
+      ({ label }) => label.title === "experiment",
+    );
+    const prompt = await this.translate
+      .get(
+        isTrial
+          ? "pages.recipeDetails.experiment.trialPrompt"
+          : "pages.recipeDetails.experiment.prompt",
+        { title: this.recipe.title, id: this.recipe.id },
+      )
+      .toPromise();
+
+    try {
+      await Clipboard.write({ string: prompt });
+    } catch {
+      const alert = await this.alertCtrl.create({
+        header: await this.translate
+          .get("pages.recipeDetails.experiment.copyFailed")
+          .toPromise(),
+        inputs: [{ type: "textarea", value: prompt }],
+        buttons: [await this.translate.get("generic.ok").toPromise()],
+      });
+      return alert.present();
+    }
+
+    const toast = await this.toastCtrl.create({
+      message: await this.translate
+        .get("pages.recipeDetails.experiment.copied")
+        .toPromise(),
+      duration: 5000,
+    });
+    toast.present();
   }
 
   async shareRecipe() {

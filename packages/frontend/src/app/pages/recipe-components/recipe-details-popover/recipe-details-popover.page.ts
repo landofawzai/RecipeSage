@@ -40,6 +40,7 @@ import {
   copyOutline,
   createOutline,
   eyeOutline,
+  flaskOutline,
   listOutline,
   pinOutline,
   printOutline,
@@ -61,6 +62,7 @@ export type RecipeDetailsPopoverActionTypes =
   | "share"
   | "print"
   | "versions"
+  | "experiment"
   | "pin"
   | "unpin"
   | "edit"
@@ -133,6 +135,7 @@ export class RecipeDetailsPopoverPage {
       copyOutline,
       createOutline,
       eyeOutline,
+      flaskOutline,
       listOutline,
       pinOutline,
       printOutline,
