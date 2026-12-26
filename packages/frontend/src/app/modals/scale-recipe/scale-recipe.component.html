@@ -16,6 +16,32 @@
 
 <ion-content class="grouped-content">
   <ion-list inset="true">
+    <ion-item-group>
+      <ion-item>
+        <ion-select
+          [(ngModel)]="unitSystem"
+          (ionChange)="onUnitSystemChange()"
+          label="{{ 'components.scaleRecipe.systemLabel' | translate }}"
+          interface="popover"
+        >
+          <ion-select-option value="original">
+            {{ "components.scaleRecipe.system.original" | translate }}
+          </ion-select-option>
+          <ion-select-option value="metric">
+            {{ "components.scaleRecipe.system.metric" | translate }}
+          </ion-select-option>
+          <ion-select-option value="imperial">
+            {{ "components.scaleRecipe.system.imperial" | translate }}
+          </ion-select-option>
+          <ion-select-option value="both">
+            {{ "components.scaleRecipe.system.both" | translate }}
+          </ion-select-option>
+        </ion-select>
+      </ion-item>
+    </ion-item-group>
+  </ion-list>
+
+  <ion-list inset="true">
     <ion-note class="prompt">
       {{ "components.scaleRecipe.click" | translate }}
     </ion-note>
@@ -137,38 +163,14 @@
             anchorQtyLabel(anchor).key
               | translate: anchorQtyLabel(anchor).params
           }}
-          @if (anchor.isEstimate) {
-            {{ "components.scaleRecipe.anchorEstimate" | translate }}
-          }
         </ion-note>
+        @if (anchor.isEstimate) {
+          <ion-note>
+            {{ "components.scaleRecipe.anchorEstimate" | translate }}
+          </ion-note>
+        }
       }
     }
-  </ion-list>
-
-  <ion-list inset="true">
-    <ion-item-group>
-      <ion-item>
-        <ion-select
-          [(ngModel)]="unitSystem"
-          (ionChange)="onUnitSystemChange()"
-          label="{{ 'components.scaleRecipe.systemLabel' | translate }}"
-          interface="popover"
-        >
-          <ion-select-option value="original">
-            {{ "components.scaleRecipe.system.original" | translate }}
-          </ion-select-option>
-          <ion-select-option value="metric">
-            {{ "components.scaleRecipe.system.metric" | translate }}
-          </ion-select-option>
-          <ion-select-option value="imperial">
-            {{ "components.scaleRecipe.system.imperial" | translate }}
-          </ion-select-option>
-          <ion-select-option value="both">
-            {{ "components.scaleRecipe.system.both" | translate }}
-          </ion-select-option>
-        </ion-select>
-      </ion-item>
-    </ion-item-group>
   </ion-list>
 </ion-content>
 

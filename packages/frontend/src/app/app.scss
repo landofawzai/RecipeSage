@@ -468,6 +468,18 @@ ion-button.md {
   }
 }
 
+// Tall enough to show every way to scale without scrolling
+.scaleRecipeModal {
+  @media only screen and (min-height: 501px) {
+    --height: 820px;
+    --max-height: min(
+      820px,
+      calc(100% - 64px),
+      calc(100% - 16px - 2 * var(--rs-safe-area-top-bottom-max))
+    );
+  }
+}
+
 .startTimerModal {
   --height: auto;
 
