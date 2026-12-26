@@ -30,6 +30,7 @@ import {
   ParsedIngredient,
   ParsedNote,
   decodeBasicHtmlEntities,
+  getTargetSystem,
   parseIngredients,
   inferRecipeNotation,
   applyDecimalNotation,
@@ -58,7 +59,6 @@ import {
   ScaleRecipeComponent,
   type UnitSystem,
 } from "../../../modals/scale-recipe/scale-recipe.component";
-import { System } from "@recipesage/unitz-ts";
 import type { RecipeSummary, RecipeSummaryLite } from "@recipesage/prisma";
 import { ServerActionsService } from "../../../services/server-actions.service";
 import { Title } from "@angular/platform-browser";
@@ -595,12 +595,7 @@ export class RecipePage implements OnDestroy {
   applyScale() {
     if (!this.recipe) return;
 
-    const targetSystem =
-      this.unitSystem === "metric"
-        ? System.METRIC
-        : this.unitSystem === "imperial"
-          ? System.US
-          : undefined;
+    const targetSystem = getTargetSystem(this.unitSystem);
 
     const decimalNotationMode = inferRecipeNotation(
       this.recipe,

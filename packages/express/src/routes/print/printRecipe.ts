@@ -8,6 +8,7 @@ import { NotFoundError } from "../../errors";
 import { AuthenticationEnforcement } from "../../authenticationEnforcement";
 import { defineHandler } from "../../defineHandler";
 import {
+  getTargetSystem,
   parseIngredients,
   parseInstructions,
   parseNotes,
@@ -24,7 +25,6 @@ import {
   translate,
 } from "@recipesage/util/server/general";
 import { getLanguageDirection } from "@recipesage/util/shared";
-import { System } from "@recipesage/unitz-ts";
 
 const schema = {
   query: z.object({
@@ -44,7 +44,7 @@ const schema = {
     showPrintButton: z.string().optional(),
     print: z.string().optional(),
     scale: z.string().optional(),
-    unitSystem: z.enum(["original", "metric", "imperial"]).optional(),
+    unitSystem: z.enum(["original", "metric", "imperial", "both"]).optional(),
     token: z.string().optional(),
     printToken: z.string().optional(),
     preferredLanguage: z.string().optional(),
@@ -90,12 +90,7 @@ export const printRecipeHandler = defineHandler(
         ? req.query.scale.trim()
         : "1";
 
-    const targetSystem =
-      req.query.unitSystem === "metric"
-        ? System.METRIC
-        : req.query.unitSystem === "imperial"
-          ? System.US
-          : undefined;
+    const targetSystem = getTargetSystem(req.query.unitSystem);
 
     const locale = getRequestLanguage(req);
 

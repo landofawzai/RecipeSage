@@ -37,6 +37,7 @@ import {
   ParsedIngredient,
   ParsedInstruction,
   ParsedNote,
+  getTargetSystem,
   parseIngredients,
   inferRecipeNotation,
   applyDecimalNotation,
@@ -46,7 +47,6 @@ import {
   DISCOVER_CATEGORY_LABEL_KEYS,
   RecipeDetailsPreferenceKey,
 } from "@recipesage/util/shared";
-import { System } from "@recipesage/unitz-ts";
 import { linkifyHtml } from "../../../utils/linkify";
 import { getShareLinkOrigin } from "../../../utils/serverConfig";
 import { SHARED_UI_IMPORTS } from "../../../providers/shared-ui.provider";
@@ -365,12 +365,7 @@ export class DiscoverRecipePage {
   applyScale() {
     if (!this.recipe) return;
 
-    const targetSystem =
-      this.unitSystem === "metric"
-        ? System.METRIC
-        : this.unitSystem === "imperial"
-          ? System.US
-          : undefined;
+    const targetSystem = getTargetSystem(this.unitSystem);
 
     const imageRefs = this.recipe.discoverRecipeImages
       .map((discoverRecipeImage) => ({
@@ -424,6 +419,8 @@ export class DiscoverRecipePage {
         return "components.scaleRecipe.system.metric";
       case "imperial":
         return "components.scaleRecipe.system.imperial";
+      case "both":
+        return "components.scaleRecipe.system.both";
       default:
         return "components.scaleRecipe.system.original";
     }

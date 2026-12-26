@@ -5,6 +5,7 @@ export * from "./capitalizeEachWord";
 export * from "./Capabilities";
 export * from "./SubscriptionPlatform";
 export * from "./parsers";
+export * from "./ingredientWeight";
 export * from "./findTimersInText";
 export * from "./wrapTimersInHtml";
 export * from "./decimalNotation";

@@ -96,7 +96,7 @@
             }
           </ion-select>
         </ion-item>
-        @if (selectedAnchor(); as anchor) {
+        @if (selectedAnchorUnit(); as anchor) {
           <ion-item>
             <ion-input
               [attr.aria-label]="
@@ -106,15 +106,40 @@
               [(ngModel)]="anchorQtyInput"
               (ionInput)="onAnchorQtyInput()"
             ></ion-input>
+            @if (selectedAnchor(); as option) {
+              @if (option.units.length > 1) {
+                <ion-select
+                  slot="end"
+                  [attr.aria-label]="
+                    'components.scaleRecipe.anchorUnit' | translate
+                  "
+                  interface="popover"
+                  [ngModel]="anchor.unit"
+                  (ngModelChange)="onAnchorUnitChange($event)"
+                >
+                  @for (choice of option.units; track choice.unit) {
+                    <ion-select-option [value]="choice.unit">
+                      {{
+                        choice.unit ||
+                          ("components.scaleRecipe.anchorUnitCount" | translate)
+                      }}
+                    </ion-select-option>
+                  }
+                </ion-select>
+              }
+            }
           </ion-item>
         }
       </ion-item-group>
-      @if (selectedAnchor(); as anchor) {
+      @if (selectedAnchorUnit(); as anchor) {
         <ion-note>
           {{
             anchorQtyLabel(anchor).key
               | translate: anchorQtyLabel(anchor).params
           }}
+          @if (anchor.isEstimate) {
+            {{ "components.scaleRecipe.anchorEstimate" | translate }}
+          }
         </ion-note>
       }
     }
@@ -137,6 +162,9 @@
           </ion-select-option>
           <ion-select-option value="imperial">
             {{ "components.scaleRecipe.system.imperial" | translate }}
+          </ion-select-option>
+          <ion-select-option value="both">
+            {{ "components.scaleRecipe.system.both" | translate }}
           </ion-select-option>
         </ion-select>
       </ion-item>

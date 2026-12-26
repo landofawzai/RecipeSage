@@ -10,11 +10,11 @@ import {
   ToastController,
 } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
-import { System } from "@recipesage/unitz-ts";
 import {
   applyDecimalNotation,
   decodeBasicHtmlEntities,
   inferRecipeNotation,
+  getTargetSystem,
   parseIngredients,
   parseInstructions,
   parseNotes,
@@ -183,12 +183,7 @@ export class ShareModalPage {
   async generateRecipeText() {
     const recipe = this.recipe;
 
-    const targetSystem =
-      this.unitSystem === "metric"
-        ? System.METRIC
-        : this.unitSystem === "imperial"
-          ? System.US
-          : undefined;
+    const targetSystem = getTargetSystem(this.unitSystem);
     const decimalNotationMode = inferRecipeNotation(
       recipe,
       this.utilService.getCurrentLocale(),

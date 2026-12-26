@@ -24,14 +24,16 @@ import {
   IonFooter,
 } from "@ionic/angular";
 import fractionjs from "fraction.js";
-import { System } from "@recipesage/unitz-ts";
 import {
   decodeBasicHtmlEntities,
   getAnchorMeasurement,
+  getAnchorUnitOptions,
+  getTargetSystem,
   parseIngredients,
   parseYieldCount,
   stripIngredient,
-  type AnchorMeasurement,
+  type AnchorUnitOption,
+  type UnitSystem,
   ParsedIngredient,
   type DecimalNotation,
   applyDecimalNotation,
@@ -42,11 +44,15 @@ import { SHARED_UI_IMPORTS } from "../../providers/shared-ui.provider";
 import { closeOutline } from "ionicons/icons";
 import { addIcons } from "ionicons";
 
-export type UnitSystem = "original" | "metric" | "imperial";
+export type { UnitSystem };
 
-interface AnchorOption extends AnchorMeasurement {
+const SCALE_FRACTION_TOLERANCE = 1e-5;
+const MAX_SCALE_DENOMINATOR = 100;
+
+interface AnchorOption {
   index: number;
   label: string;
+  units: AnchorUnitOption[];
 }
 
 @Component({
@@ -88,6 +94,7 @@ export class ScaleRecipeComponent implements OnInit {
 
   anchorOptions: AnchorOption[] = [];
   anchorIndex: number | null = null;
+  anchorUnit: string = "";
   anchorQtyInput: string = "";
 
   readonly presets = ["1/2", "1", "2", "3", "4"];
@@ -106,14 +113,8 @@ export class ScaleRecipeComponent implements OnInit {
     this.anchorOptions = this.buildAnchorOptions();
   }
 
-  private targetSystem(): System | undefined {
-    if (this.unitSystem === "metric") return System.METRIC;
-    if (this.unitSystem === "imperial") return System.US;
-    return undefined;
-  }
-
   private buildAnchorOptions(): AnchorOption[] {
-    const targetSystem = this.targetSystem();
+    const targetSystem = getTargetSystem(this.unitSystem);
     const decimalNotationMode = this.decimalNotationMode;
     return this.ingredients
       .map((ingredient, index) => {
@@ -125,19 +126,14 @@ export class ScaleRecipeComponent implements OnInit {
                 decimalNotationMode,
               })[0]?.plaintextContent ?? ingredient.originalContent)
             : ingredient.originalContent;
-        const measurement = getAnchorMeasurement(
-          sourceText,
-          decimalNotationMode,
-        );
-        if (!measurement) return null;
+        const units = getAnchorUnitOptions(sourceText, decimalNotationMode);
+        if (units.length === 0) return null;
         const name = stripIngredient(ingredient.originalContent).trim();
         if (!name) return null;
         return {
           index,
           label: decodeBasicHtmlEntities(name),
-          qtyText: measurement.qtyText,
-          qtyValue: measurement.qtyValue,
-          unit: measurement.unit,
+          units,
         };
       })
       .filter((option): option is AnchorOption => option !== null);
@@ -162,7 +158,15 @@ export class ScaleRecipeComponent implements OnInit {
     value: number,
     opts: { skipServings?: boolean; skipAnchor?: boolean } = {},
   ) {
-    this.scale = fractionjs(value).toFraction(true);
+    // Weights rarely divide evenly, and "396173/422826" is no use to a cook
+    const fraction = fractionjs(value).simplify(SCALE_FRACTION_TOLERANCE);
+    this.scale =
+      Number(fraction.d) <= MAX_SCALE_DENOMINATOR && Number(fraction.n) > 0
+        ? fraction.toFraction(true)
+        : applyDecimalNotation(
+            Number(value.toPrecision(5)).toString(),
+            this.decimalNotationMode,
+          );
     if (!opts.skipServings) this.refreshServingsFromScale();
     if (!opts.skipAnchor) this.refreshAnchorQtyFromScale();
   }
@@ -179,9 +183,15 @@ export class ScaleRecipeComponent implements OnInit {
     const ingredient = this.ingredients[this.anchorIndex];
     if (!ingredient) return;
     const scaleStr = this.scale.trim() || "1";
-    if (this.toNumeric(scaleStr) === null) return;
+    const scaleValue = this.toNumeric(scaleStr);
+    if (scaleValue === null) return;
+    const unit = this.selectedAnchorUnit();
+    if (unit?.isWeight) {
+      this.anchorQtyInput = this.formatCount(unit.qtyValue * scaleValue);
+      return;
+    }
     const parsed = parseIngredients(ingredient.originalContent, scaleStr, {
-      targetSystem: this.targetSystem(),
+      targetSystem: getTargetSystem(this.unitSystem),
       decimalNotationMode: this.decimalNotationMode,
     });
     const measurement = getAnchorMeasurement(
@@ -213,6 +223,7 @@ export class ScaleRecipeComponent implements OnInit {
 
   onUnitSystemChange() {
     this.anchorOptions = this.buildAnchorOptions();
+    this.anchorUnit = this.selectedAnchorUnit()?.unit ?? "";
     this.refreshAnchorQtyFromScale();
   }
 
@@ -231,15 +242,21 @@ export class ScaleRecipeComponent implements OnInit {
       this.anchorQtyInput = "";
       return;
     }
+    this.anchorUnit = this.selectedAnchor()?.units[0].unit ?? "";
+    this.refreshAnchorQtyFromScale();
+  }
+
+  onAnchorUnitChange(unit: string) {
+    this.anchorUnit = unit;
     this.refreshAnchorQtyFromScale();
   }
 
   onAnchorQtyInput() {
-    const option = this.selectedAnchor();
-    if (!option) return;
+    const unit = this.selectedAnchorUnit();
+    if (!unit) return;
     const desired = this.toNumeric(this.anchorQtyInput);
     if (desired === null) return;
-    this.setScaleFromNumber(desired / option.qtyValue, { skipAnchor: true });
+    this.setScaleFromNumber(desired / unit.qtyValue, { skipAnchor: true });
   }
 
   selectedAnchor(): AnchorOption | undefined {
@@ -249,7 +266,12 @@ export class ScaleRecipeComponent implements OnInit {
     );
   }
 
-  anchorQtyLabel(anchor: AnchorOption) {
+  selectedAnchorUnit(): AnchorUnitOption | undefined {
+    const units = this.selectedAnchor()?.units;
+    return units?.find(({ unit }) => unit === this.anchorUnit) ?? units?.[0];
+  }
+
+  anchorQtyLabel(anchor: AnchorUnitOption) {
     if (anchor.unit) {
       return {
         key: "components.scaleRecipe.anchorQty",

@@ -19,13 +19,13 @@ import {
   ShoppingListPreferenceKey,
   ParsedIngredient,
   decodeBasicHtmlEntities,
+  getTargetSystem,
   parseIngredients,
   inferIngredientsNotation,
   applyDecimalNotation,
   SHOPPING_LIST_ITEMS_TITLE_LENGTH_LIMIT,
   type DecimalNotation,
 } from "@recipesage/util/shared";
-import { System } from "@recipesage/unitz-ts";
 import { SHARED_UI_IMPORTS } from "../../providers/shared-ui.provider";
 import {
   IonItem,
@@ -174,12 +174,7 @@ export class SelectIngredientsComponent {
       this._ingredients,
       this.utilService.getCurrentLocale(),
     );
-    const targetSystem =
-      this.unitSystem === "metric"
-        ? System.METRIC
-        : this.unitSystem === "imperial"
-          ? System.US
-          : undefined;
+    const targetSystem = getTargetSystem(this.unitSystem);
 
     this.scaledIngredients = parseIngredients(this._ingredients, this.scale, {
       targetSystem,

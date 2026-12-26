@@ -77,7 +77,7 @@ const fractionMatchRegexp = new RegExp(
  * Replace symbol-based fractions with text-based fractions.
  * For example, ½ would become 1/2.
  */
-const replaceFractionsInText = (rawText: string): string => {
+export const replaceFractionsInText = (rawText: string): string => {
   return rawText.replace(fractionMatchRegexp, (match) => {
     const matcher = fractionMatchers[match.trim().charCodeAt(0)];
     return matcher ? matcher[1] : match; // Fallback on original value if not found
@@ -183,7 +183,7 @@ const convertEscapedLineContinuations = (
 };
 
 // Strip newlines for shopping list grouping
-const stripNewlines = (text: string): string => {
+export const stripNewlines = (text: string): string => {
   return text.replace(/\n/g, " ");
 };
 
@@ -191,7 +191,7 @@ const stripNewlines = (text: string): string => {
  * Section header: a line that starts with [ and ends with ].
  * Used to group ingredients/instructions under subsections.
  */
-const headerRegexp = /^\[.*\]$/;
+export const headerRegexp = /^\[.*\]$/;
 
 /** Separates parts that are all used together: "1 cup + 2 tablespoons". */
 const additiveQuantifierRegexp = / \+ | plus | und /;
@@ -257,7 +257,7 @@ const fillerWordsRegexp =
 const notesRegexp = /\(.*?\)|（.*?）/;
 
 /** The "~" marker a scaled measurement carries: "~2 cups". */
-const leadingApproximationRegexp = /^~\s*/;
+export const leadingApproximationRegexp = /^~\s*/;
 
 const isMeasurementAPercentage = (
   ingredientPart: string,
@@ -299,6 +299,32 @@ export const getMeasurementsForIngredient = (ingredient: string): string[] => {
     })
     .filter((measurement): measurement is string => !!measurement);
 };
+
+/** "both" shows the recipe's own unit with the other system's after it. */
+export type UnitSystem = "original" | "metric" | "imperial" | "both";
+
+type TargetSystem = System | "both";
+
+export const getTargetSystem = (
+  unitSystem: UnitSystem | undefined,
+): TargetSystem | undefined => {
+  if (unitSystem === "metric") return System.METRIC;
+  if (unitSystem === "imperial") return System.US;
+  if (unitSystem === "both") return "both";
+  return undefined;
+};
+
+/** Matches one weight written in two units: "1 lb 6 oz", "2 pounds, 4 ounces". */
+const poundsAndOuncesRegexp =
+  /(^|[^\d/.,])(\d+) ?(?:lbs?|pounds?)\.?,? (?:and )?(\d+ \d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?) ?(?:oz|ounces?)\b\.?/gi;
+
+/** "1 lb 6 oz" becomes "1 3/8 lb", so that both halves scale and convert. */
+export const joinPoundsAndOunces = (text: string): string =>
+  text.replace(
+    poundsAndOuncesRegexp,
+    (_match, before: string, pounds: string, ounces: string) =>
+      `${before}${new FractionJS(ounces).div(16).add(pounds).toFraction(true)} lb`,
+  );
 
 export interface AnchorMeasurement {
   qtyText: string;
@@ -406,7 +432,7 @@ export const getAnchorMeasurement = (
   if (!cleaned) return null;
   if (headerRegexp.test(cleaned)) return null;
 
-  const withFractions = replaceFractionsInText(cleaned);
+  const withFractions = joinPoundsAndOunces(replaceFractionsInText(cleaned));
   const noNotes = stripNotes(withFractions).replace(
     leadingApproximationRegexp,
     "",
@@ -864,7 +890,7 @@ const formatConvertedMeasurement = (
 const tryUnitzSystemConvert = (
   fullMeasurement: string,
   scale: Fraction,
-  targetSystem: System,
+  requestedSystem: TargetSystem,
   decimalNotationMode: DecimalNotation,
 ): string | null => {
   try {
@@ -875,6 +901,10 @@ const tryUnitzSystemConvert = (
 
     const baseSystem = baseGroup.system;
     if (baseSystem === System.ANY || baseSystem === System.NONE) return null;
+    const otherSystem =
+      baseSystem === System.METRIC ? System.US : System.METRIC;
+    const targetSystem =
+      requestedSystem === "both" ? otherSystem : requestedSystem;
     if (baseSystem === targetSystem) return null;
 
     const scaled = base.scale(scale.valueOf());
@@ -977,7 +1007,7 @@ const formatScaledMeasurementPart = (
   unitText: string,
   scale: Fraction,
   decimalNotationMode: DecimalNotation,
-  targetSystem?: System,
+  targetSystem?: TargetSystem,
 ): { formatted: string; replacesUnit: boolean } => {
   const authorText = originalNumberText.trim();
 
@@ -999,6 +1029,19 @@ const formatScaledMeasurementPart = (
       targetSystem,
       decimalNotationMode,
     );
+    if (converted !== null && targetSystem === "both") {
+      const own = formatScaledMeasurementPart(
+        originalNumberText,
+        fullMeasurement,
+        unitText,
+        scale,
+        decimalNotationMode,
+      );
+      const ownText = own.replacesUnit
+        ? own.formatted
+        : `${own.formatted} ${unitText.trim()}`;
+      return { formatted: `${ownText} (${converted})`, replacesUnit: true };
+    }
     if (converted !== null) {
       return { formatted: converted, replacesUnit: true };
     }
@@ -1062,7 +1105,7 @@ interface BracePlaceholders {
 }
 
 export interface ParseMeasurementOptions {
-  targetSystem?: System;
+  targetSystem?: TargetSystem;
   decimalNotationMode: DecimalNotation;
 }
 
@@ -1096,13 +1139,96 @@ export const inferIngredientsNotation = (
 ): DecimalNotation =>
   inferDecimalNotation([ingredients], resolveDecimalNotation(localeHint));
 
+/** Matches an amount in brackets or after a slash: "(about 1 lb", "/ 150g". */
+const restatedMeasurementRegexp = new RegExp(
+  `([(/] *(?:(?:about|approximately|approx\\.?|~) *)?)((?:${measurementRegexp.source}) *(?:${preparedUnitNames})\\.?)(?= *[),;/]| |$)`,
+  "gi",
+);
+
+const parseLocaleUnit = (
+  measurement: string,
+  decimalNotationMode: DecimalNotation,
+) => parseUnit(localeToPlainMeasurement(measurement, decimalNotationMode));
+
+/**
+ * Replaces each amount that says the line's first amount a second way, such as
+ * the pound in "450 g (1 lb) sweet potato". An amount counts when it directly
+ * follows the first one, or when it is the same amount within a rounding of
+ * 10%. Others stay: "10 tsp salt (1 tsp for each cup)", "2 (14 oz) cans".
+ */
+const replaceRestatedMeasurements = (
+  line: string,
+  decimalNotationMode: DecimalNotation,
+  replace: (measurement: string) => string,
+): string => {
+  const first = line.match(
+    new RegExp(`^ *(?:${measurementQuantityRegExp.source.slice(1)})`, "i"),
+  )?.[0];
+  if (!first) return line;
+  const firstRange = parseLocaleUnit(first.trim(), decimalNotationMode)
+    .ranges[0]?.min;
+  const className = firstRange?.group?.parent.name;
+  if (className !== "Weight" && className !== "Volume") return line;
+
+  let adjacentUntil = 0;
+  const rest = line.slice(first.length);
+  return (
+    first +
+    rest.replace(
+      restatedMeasurementRegexp,
+      (match: string, opening: string, measurement: string, ...args) => {
+        const offset =
+          args.find((arg): arg is number => typeof arg === "number") ?? 0;
+        const isAdjacent = /^[\s)]*$/.test(rest.slice(adjacentUntil, offset));
+        if (isAdjacent) adjacentUntil = offset + match.length;
+
+        const other = parseLocaleUnit(measurement, decimalNotationMode)
+          .ranges[0]?.min;
+        const isSameAmount =
+          other?.group?.parent.name === className &&
+          Math.abs(other.convertTo(firstRange.group) - firstRange.value) <=
+            0.1 * firstRange.value;
+
+        return isAdjacent || isSameAmount
+          ? opening + replace(measurement)
+          : match;
+      },
+    )
+  );
+};
+
+/** True for a line that already has metric and imperial: "450 g (1 lb) yam". */
+const givesBothSystems = (
+  line: string,
+  decimalNotationMode: DecimalNotation,
+): boolean => {
+  const systems = [
+    ...line.matchAll(
+      new RegExp(
+        `(?:${measurementRegexp.source}) *(?:${preparedUnitNames})(?![a-z])`,
+        "gi",
+      ),
+    ),
+  ].map(
+    ([measurement]) =>
+      parseLocaleUnit(measurement, decimalNotationMode).ranges[0]?.min.group
+        ?.system,
+  );
+  return systems.includes(System.METRIC) && systems.includes(System.US);
+};
+
 const extractBracesForIngredientLine = (
   lineText: string,
   scale: Fraction,
   decimalNotationMode: DecimalNotation,
-  targetSystem?: System,
+  targetSystem?: TargetSystem,
 ): { withPlaceholders: string; placeholders: BracePlaceholders } => {
   const placeholders: BracePlaceholders = { plain: [], html: [] };
+  const holdPlace = (plain: string, html: string): string => {
+    placeholders.html.push(html);
+    const idx = placeholders.plain.push(plain) - 1;
+    return String.fromCharCode(BRACE_PLACEHOLDER_BASE + idx);
+  };
   // Placeholders are Private Use Area characters. Strip any the author happened
   // to type so that a literal one cannot be mistaken for a placeholder we
   // allocated, which would swallow the brace it stands for.
@@ -1129,13 +1255,24 @@ const extractBracesForIngredientLine = (
         decimalNotationMode,
         targetSystem,
       );
-      const idx = placeholders.plain.length;
-      placeholders.plain.push(plain ?? match);
-      placeholders.html.push(html ?? match);
-      return String.fromCharCode(BRACE_PLACEHOLDER_BASE + idx);
+      return holdPlace(plain ?? match, html ?? match);
     },
   );
-  return { withPlaceholders, placeholders };
+  if (scale.equals(1)) return { withPlaceholders, placeholders };
+
+  // The main pipeline scales only the first amount, so scale any others that
+  // restate it here. They stay in the unit the author chose.
+  const withRestatedHeld = replaceRestatedMeasurements(
+    withPlaceholders,
+    decimalNotationMode,
+    (measurement) => {
+      const scaled =
+        scaleBraceContent(measurement, scale, false, "", decimalNotationMode) ??
+        measurement;
+      return holdPlace(scaled, scaled);
+    },
+  );
+  return { withPlaceholders: withRestatedHeld, placeholders };
 };
 
 const restoreBracePlaceholders = (
@@ -1204,11 +1341,18 @@ export const parseIngredients = (
   ingredients = replaceFractionsInText(ingredients);
 
   const lines = ingredients.split(lineSplitRegex).map((match) => {
+    const lineTargetSystem =
+      targetSystem === "both" && givesBothSystems(match, decimalNotationMode)
+        ? undefined
+        : targetSystem;
+    const isShownAsWritten =
+      (scaleFrac.equals(1) && lineTargetSystem === undefined) ||
+      headerRegexp.test(match.trim());
     const { withPlaceholders, placeholders } = extractBracesForIngredientLine(
-      match,
+      isShownAsWritten ? match : joinPoundsAndOunces(match),
       scaleFrac,
       decimalNotationMode,
-      targetSystem,
+      lineTargetSystem,
     );
     return {
       content: withPlaceholders,
@@ -1219,11 +1363,13 @@ export const parseIngredients = (
       isHeader: false,
       isRtl: isRtlText(match),
       _bracePlaceholders: placeholders,
+      _targetSystem: lineTargetSystem,
     };
   });
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].content.trim(); // Trim only spaces (no newlines)
+    const targetSystem = lines[i]._targetSystem;
 
     const headerMatches = line.match(headerRegexp);
 
@@ -1292,10 +1438,28 @@ export const parseIngredients = (
             );
             if (convertedEndpoints.every((c): c is string => c !== null)) {
               const wrappedEndpoints = convertedEndpoints.map(wrap);
-              const combined = wrappedEndpoints.reduce(
-                (acc, w, i) => acc + w + (measurementPartDelimiters[i] || ""),
-                "",
-              );
+              const joinEndpoints = (endpoints: string[]): string =>
+                endpoints.reduce(
+                  (acc, w, i) => acc + w + (measurementPartDelimiters[i] || ""),
+                  "",
+                );
+              const combined =
+                targetSystem === "both"
+                  ? wrap(
+                      `${joinEndpoints(
+                        measurementParts.map(
+                          (part) =>
+                            formatScaledMeasurementPart(
+                              part,
+                              null,
+                              unitTokenOnly,
+                              scaleFrac,
+                              decimalNotationMode,
+                            ).formatted,
+                        ),
+                      )} ${unitTokenOnly} (${joinEndpoints(convertedEndpoints)})`,
+                    )
+                  : joinEndpoints(wrappedEndpoints);
               return ingredientParts[idx].replace(
                 new RegExp(measurementQuantityRegExp.source, "i"),
                 combined + " ",
@@ -1387,7 +1551,9 @@ export const parseIngredients = (
     );
   }
 
-  return lines.map(({ _bracePlaceholders: _unused, ...rest }) => rest);
+  return lines.map(
+    ({ _bracePlaceholders: _unused, _targetSystem: _unused2, ...rest }) => rest,
+  );
 };
 
 /**
@@ -1414,7 +1580,7 @@ const scaleBraceContent = (
   htmlOutput: boolean,
   htmlClassName: string,
   decimalNotationMode: DecimalNotation,
-  targetSystem?: System,
+  targetSystem?: TargetSystem,
 ): string | null => {
   const trimmed = rawContent.trim();
   if (!trimmed) return null;
@@ -1483,7 +1649,7 @@ const scaleBracesInText = (
   htmlOutput: boolean,
   htmlClassName: string,
   decimalNotationMode: DecimalNotation,
-  targetSystem?: System,
+  targetSystem?: TargetSystem,
 ): string =>
   text.replace(/\{([^{}]+)\}/g, (match, value) => {
     const scaled = scaleBraceContent(
